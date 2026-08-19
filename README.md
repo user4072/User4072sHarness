@@ -63,7 +63,9 @@ Adaptive mechanisms (spec §59):
   skills answered without inference (Sections 14-16); skills whose recorded
   success rate falls below a floor are demoted back to inference.
 - **Coarse-graining** — connected agent clusters compress into higher-level
-  meta-agents (Sections 22-23).
+  meta-agents (Sections 22-23); with two or more levels, clusters whose
+  summaries are similar merge again into higher-level abstractions (the
+  micro -> meso -> macro ladder).
 - **Runtime learning** — the Harness searches its own policy space
   (threshold x mechanism), keeps the most efficient configuration, and
   persists it as JSON for later sessions.
@@ -184,7 +186,6 @@ self-reports, or real models whose errors are more independent).
 ## Roadmap
 
 All phases of Section 49 are implemented. Natural next steps:
-multi-level coarse-graining, cross-model
-learned policies, and the remaining spec sections (§19 energy objective,
-§27 agent death, §29 information value of communication, §42 H1–H8
-evaluation suite).
+cross-model learned policies, and the remaining spec sections (§19 energy
+objective, §27 agent death, §29 information value of communication, §42
+H1–H8 evaluation suite).

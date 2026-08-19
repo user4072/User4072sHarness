@@ -171,7 +171,8 @@ class Runtime:
         decomposer=None,
         consolidator=None,
         skill_cost: float = 0.1,
-        coarse_grain: bool = False,
+        coarse_grain: int = 0,
+        coarse_grain_similarity: float = 0.5,
         rewire_every: int = 0,
         similarity_threshold: float = 0.3,
         shortcut_probability: float = 0.05,
@@ -197,9 +198,16 @@ class Runtime:
         self.consolidator = consolidator
         self.skill_cost = skill_cost
         # Phase 8: optional coarse-graining of the final agent population
-        # into higher-level agents (Sections 22-23).
-        self.coarse_grain = coarse_grain
+        # into higher-level agents (Sections 22-23). The value is the number
+        # of hierarchy levels: 1 reproduces the single-level clustering,
+        # 2+ re-clusters similar clusters into higher-level abstractions.
+        # Truthy booleans keep working (True == 1 level).
+        if int(coarse_grain) < 0:
+            raise ValueError("coarse_grain must be non-negative")
+        self.coarse_grain = int(coarse_grain)
+        self.coarse_grain_similarity = coarse_grain_similarity
         self._clusters: list = []
+        self._levels: list = []
         self._compression = 0.0
         self._primary_id = "agent-0"
         # Phase 3: dynamic topology. rewire_every > 0 enables periodic
@@ -314,6 +322,7 @@ class Runtime:
         self._escalation_log = []
         self._pending_ensemble_record = None
         self._clusters = []
+        self._levels = []
         self._compression = 0.0
         self._primary_id = "agent-0"
         while not task.is_complete() and steps < max_steps and not self.budget_pool.exhausted():
@@ -530,7 +539,7 @@ class Runtime:
             and task.state == "COMPLETED"
         ):
             self.consolidator.record(task.goal, answer)
-        if self.coarse_grain:
+        if self.coarse_grain > 0:
             self._coarse_grain()
         return self._outcome(
             task,
@@ -542,28 +551,55 @@ class Runtime:
         )
 
     def _coarse_grain(self) -> None:
-        """Compress the final population into higher-level agents (Section 22).
+        """Compress the final population into a hierarchy of meta-agents.
 
-        Each connected component with two or more agents becomes a cluster;
-        the cluster's majority answer is materialized as a meta-agent that
-        records the merge of its members.
+        Level 0: each connected component with two or more agents becomes a
+        cluster whose majority answer is materialized as a meta-agent that
+        records the merge of its members. Higher levels (Sections 22-23):
+        clusters with similar summaries merge into meta-meta-agents, up to
+        ``self.coarse_grain`` levels — the micro -> meso -> macro ladder.
+        Singleton clusters pass through unmaterialized so higher levels can
+        still merge them.
         """
-        grainer = CoarseGrainer(self.graph)
+        grainer = CoarseGrainer(
+            self.graph, similarity_threshold=self.coarse_grain_similarity
+        )
         self._compression = grainer.compression(self.agents)
-        self._clusters = grainer.clusters(self.agents)
-        for cluster in self._clusters:
-            if len(cluster.members) < 2:
-                continue  # nothing to compress
-            meta = grainer.materialize(cluster, self.agents, self.engine)
-            self.add_agent(meta)
-            self.graph.connect(cluster.representative, meta.id)
-            self.trace.append(
+        levels = grainer.hierarchy(self.agents, max_levels=self.coarse_grain)
+        self._clusters = levels[0]
+        self._levels = [
+            [
                 {
-                    "event": "coarse_grain",
-                    "agent": meta.id,
-                    "content": cluster.summary[:200],
+                    "id": cluster.cluster_id,
+                    "members": list(cluster.members),
+                    "representative": cluster.representative,
+                    "summary": cluster.summary,
                 }
-            )
+                for cluster in level
+            ]
+            for level in levels
+        ]
+        entities: dict[str, Agent] = {}
+        for depth, level in enumerate(levels):
+            source = self.agents if depth == 0 else entities
+            next_entities: dict[str, Agent] = {}
+            for cluster in level:
+                if len(cluster.members) < 2:
+                    member = cluster.members[0]
+                    next_entities[cluster.cluster_id] = source[member]
+                    continue  # nothing to compress yet
+                meta = grainer.materialize(cluster, source, self.engine)
+                self.add_agent(meta)
+                self.graph.connect(source[cluster.representative].id, meta.id)
+                next_entities[cluster.cluster_id] = meta
+                self.trace.append(
+                    {
+                        "event": "coarse_grain",
+                        "agent": meta.id,
+                        "content": cluster.summary[:200],
+                    }
+                )
+            entities = next_entities
 
     def _outcome(
         self,
@@ -606,6 +642,7 @@ class Runtime:
                 for cluster in self._clusters
             ],
             "compression": self._compression,
+            "levels": self._levels,
         }
 
     def _apply(self, task: TaskState, agent: Agent, decision) -> None:
