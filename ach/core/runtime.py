@@ -10,6 +10,7 @@ from typing import Any
 
 from ach.core.agent import Agent
 from ach.core.energy import energy_from_outcome
+from ach.core.information_value import information_value
 from ach.core.types import AgentStatus, Decision, DecisionKind, Message, TaskState
 from ach.core.uncertainty import majority_vote, vote_margin
 from ach.memory.memory import MemoryStore
@@ -172,6 +173,7 @@ class Runtime:
         decomposer=None,
         consolidator=None,
         skill_cost: float = 0.1,
+        communication_cost: float = 0.0,
         coarse_grain: int = 0,
         coarse_grain_similarity: float = 0.5,
         rewire_every: int = 0,
@@ -198,6 +200,12 @@ class Runtime:
         # skill answers without inference, at ``skill_cost`` budget.
         self.consolidator = consolidator
         self.skill_cost = skill_cost
+        # Section 29: communication is not free. Each broadcast spends
+        # ``communication_cost`` budget and accrues information value equal
+        # to the uncertainty it resolves minus that cost.
+        self.communication_cost = communication_cost
+        self._communication_spent = 0.0
+        self._message_value = 0.0
         # Phase 8: optional coarse-graining of the final agent population
         # into higher-level agents (Sections 22-23). The value is the number
         # of hierarchy levels: 1 reproduces the single-level clustering,
@@ -323,6 +331,8 @@ class Runtime:
         self._rewire_counter = 0
         self._rewires = 0
         self._broadcasts = 0
+        self._communication_spent = 0.0
+        self._message_value = 0.0
         self._escalation_log = []
         self._pending_ensemble_record = None
         self._last_uncertainty = None
@@ -634,6 +644,8 @@ class Runtime:
             "resamples": sum(len(a.samples) for a in self.agents.values()),
             "rewires": self._rewires,
             "broadcasts": self._broadcasts,
+            "communication_spent": self._communication_spent,
+            "message_value": self._message_value,
             "escalations": list(self._escalation_log),
             "edges": self.graph.edge_count(),
             "diversity": self.topology.diversity(self.agents) if self.topology else 0.0,
@@ -791,11 +803,22 @@ class Runtime:
         self._pending_ensemble_record["overridden"] = final_answer != first_vote
         self._pending_ensemble_record = None
 
-    def _broadcast(self, agent: Agent, claim: str) -> None:
-        """Send a message to all graph neighbors of ``agent``."""
+    def _broadcast(self, agent: Agent, claim: str, expected_improvement: float = 1.0) -> None:
+        """Send a message to all graph neighbors of ``agent``.
+
+        The message pays for itself only when its information value (Section
+        29) is positive: the uncertainty it resolves (``expected_improvement``,
+        1.0 for a decision-flipping correction) minus the communication cost.
+        """
         message = Message(sender=agent.id, receiver=None, claim=claim)
         self.router.route(message)
         self._broadcasts += 1
+        if self.communication_cost > 0:
+            self.budget_pool.spend(self.communication_cost)
+            self._communication_spent += self.communication_cost
+        self._message_value += information_value(
+            expected_improvement, self.communication_cost
+        )
         self.trace.append(
             {"event": "broadcast", "agent": agent.id, "content": claim[:200]}
         )

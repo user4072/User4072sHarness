@@ -48,7 +48,9 @@ Adaptive mechanisms (spec §59):
   critic before adoption.
 - **Dynamic topology** — similarity edges form and prune from live agent
   state; random shortcuts explore; critic corrections broadcast to graph
-  neighbors.
+  neighbors. Communication is priced (Section 29): each broadcast spends
+  `communication_cost` budget and accrues information value
+  (`expected improvement - cost`), both reported in the outcome.
 - **Budget-aware scheduling** — when budget is scarce, high-priority
   (uncertain) agents act first.
 - **Decomposition & composition** — compound tasks split into subtask agents
@@ -69,6 +71,10 @@ Adaptive mechanisms (spec §59):
 - **Runtime learning** — the Harness searches its own policy space
   (threshold x mechanism), keeps the most efficient configuration, and
   persists it as JSON for later sessions.
+- **Energy objective** (Section 19) — every run reports a unified scalar
+  `E = alpha*C + beta*U + gamma*R + delta*S` over cost, unresolved
+  uncertainty, communication, and structural complexity, so the resource
+  trade-off is comparable across baselines.
 
 ## Setup
 
@@ -186,6 +192,5 @@ self-reports, or real models whose errors are more independent).
 ## Roadmap
 
 All phases of Section 49 are implemented. Natural next steps:
-cross-model learned policies, and the remaining spec sections (§19 energy
-objective, §27 agent death, §29 information value of communication, §42
-H1–H8 evaluation suite).
+cross-model learned policies, and the remaining spec sections (§27 agent
+death, §42 H1–H8 evaluation suite).
