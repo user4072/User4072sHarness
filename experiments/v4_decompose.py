@@ -20,6 +20,10 @@ Section 20 in practice: cognitive structure scales with task difficulty.
 Run offline:
 
     python -m experiments.v4_decompose --engine mock
+
+Against a local model, letting the model itself propose the subgoals:
+
+    python -m experiments.v4_decompose --engine ollama --model llama3.2:3b --decomposer model
 """
 
 from __future__ import annotations
@@ -27,7 +31,7 @@ from __future__ import annotations
 import argparse
 import time
 
-from ach.core.decompose import ArithmeticDecomposer
+from ach.core.decompose import ArithmeticDecomposer, ModelDecomposer
 from ach.core.runtime import Runtime
 from ach.core.task import make_task
 from ach.inference.base import InferenceEngine
@@ -105,6 +109,17 @@ def build_engine(kind: str, model: str, base_url: str) -> InferenceEngine:
     raise ValueError(f"unknown engine kind: {kind}")
 
 
+def build_decomposer(kind: str, engine: InferenceEngine):
+    """rule: deterministic arithmetic patterns (free).
+    model: the engine proposes subgoals itself, with the rule decomposer as
+    a free fallback so matching patterns spend no planning call."""
+    if kind == "rule":
+        return ArithmeticDecomposer()
+    if kind == "model":
+        return ModelDecomposer(engine, fallback=ArithmeticDecomposer())
+    raise ValueError(f"unknown decomposer kind: {kind}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="ACH Phase 5 decomposition experiment")
     parser.add_argument("--engine", choices=["mock", "ollama"], default="mock")
@@ -112,12 +127,24 @@ def main() -> None:
     parser.add_argument("--base-url", default="http://localhost:11434")
     parser.add_argument("--budget", type=float, default=50.0)
     parser.add_argument("--tasks", type=int, default=len(COMPOUND_TASKS))
+    parser.add_argument(
+        "--decomposer",
+        choices=["rule", "model"],
+        default="rule",
+        help="rule: deterministic arithmetic patterns; model: the engine "
+        "proposes subgoals (rules act as a free fallback)",
+    )
     args = parser.parse_args()
 
     tasks = COMPOUND_TASKS[: args.tasks]
-    decomposer = ArithmeticDecomposer()
+    decomposer = build_decomposer(
+        args.decomposer, build_engine(args.engine, args.model, args.base_url)
+    )
 
-    print(f"Engine: {build_engine(args.engine, args.model, args.base_url).name}  |  budget/task: {args.budget}")
+    print(
+        f"Engine: {build_engine(args.engine, args.model, args.base_url).name}  |  "
+        f"decomposer: {args.decomposer}  |  budget/task: {args.budget}"
+    )
     print("=" * 100)
 
     rows: list[RunResult] = []

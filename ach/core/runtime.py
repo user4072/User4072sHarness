@@ -236,13 +236,12 @@ class Runtime:
         """Run the loop until the task completes, a limit is hit, or budget is gone."""
         self._ensemble_votes = []
         self._ensemble_expected = 0
-        self._decomposition = (
-            self.decomposer.decompose(task.goal) if self.decomposer is not None else None
-        )
+        self._decomposition = None
         self._subtask_answers = {}
 
         # Cost-aware inference hierarchy (Section 16): a consolidated skill
-        # answers cheaper than any engine call.
+        # answers cheaper than any engine call, so it is consulted before
+        # spending anything on planning or decomposition.
         if self.consolidator is not None:
             skill = self.consolidator.lookup(task.goal)
             if skill is not None:
@@ -259,6 +258,21 @@ class Runtime:
                     critic_overrides=0,
                     ensemble_spawned=0,
                     skill_used=skill.id,
+                )
+
+        if self.decomposer is not None:
+            self._decomposition = self.decomposer.decompose(task.goal)
+            # Model-driven decomposers pay for their planning call
+            # (Section 20: cognitive structure costs resources).
+            decompose_cost = getattr(self.decomposer, "last_cost", 0.0) or 0.0
+            if decompose_cost > 0:
+                self.budget_pool.spend(decompose_cost)
+                self.trace.append(
+                    {
+                        "event": "decompose_cost",
+                        "agent": "harness",
+                        "content": f"{decompose_cost:.2f}",
+                    }
                 )
 
         agent = self.add_agent(Agent(id=self._primary_id, goal=task.goal, engine=self.engine))

@@ -52,7 +52,10 @@ Adaptive mechanisms (spec §59):
 - **Budget-aware scheduling** — when budget is scarce, high-priority
   (uncertain) agents act first.
 - **Decomposition & composition** — compound tasks split into subtask agents
-  and merge into a higher-level composer (Section 21).
+  and merge into a higher-level composer (Section 21). Two decomposers:
+  `ArithmeticDecomposer` (free, rule-based) and `ModelDecomposer` (the
+  engine proposes subgoals; the rule decomposer acts as a free fallback and
+  the planning call is charged to the budget).
 - **Metacognition** — the runtime logs every escalation and whether it
   changed the answer, then suggests a better uncertainty threshold
   (Section 28).
@@ -108,6 +111,13 @@ and force the self-consistency fallback. Policy knobs for that path:
 (minimum majority fraction adopted without verification, default 0.5), and
 `consensus_margin` (minimum agreement adopted without verification,
 default 1.0 = unanimity only).
+
+`v4` also supports `--decomposer model` to let the engine itself propose the
+subgoals (the rule decomposer remains a free fallback):
+
+```sh
+python -m experiments.v4_decompose --engine ollama --model llama3.2:3b --decomposer model
+```
 
 Against a local Ollama model:
 
@@ -173,8 +183,8 @@ self-reports, or real models whose errors are more independent).
 
 ## Roadmap
 
-All phases of Section 49 are implemented. Natural next steps: richer
-decomposers (model-driven), multi-level coarse-graining, cross-model
+All phases of Section 49 are implemented. Natural next steps:
+multi-level coarse-graining, cross-model
 learned policies, and the remaining spec sections (§19 energy objective,
 §27 agent death, §29 information value of communication, §42 H1–H8
 evaluation suite).
