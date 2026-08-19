@@ -100,11 +100,15 @@ def main() -> None:
             pass_quality += quality
             if outcome.get("skill_used"):
                 hits += 1
-                library.record_use(outcome["skill_used"], success=quality > 0)
+                consolidator.record_use(goal, outcome["skill_used"], success=quality > 0)
+        # Demote any cached skill that has started failing so it can
+        # re-consolidate around a stable answer (Section 13 memory pressure).
+        demoted = consolidator.prune()
         pass_stats.append((pass_cost, pass_quality, hits))
         print(
             f"  pass {pass_index}: cost={pass_cost:6.2f} quality={pass_quality:4.1f} "
             f"skill hits={hits}/{len(tasks)} library={len(library.all())}"
+            + (f" demoted={len(demoted)}" if demoted else "")
         )
 
     base_eff = baseline_quality / baseline_cost if baseline_cost else float("inf")

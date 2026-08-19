@@ -26,6 +26,35 @@ def test_skill_library_record_use_updates_success_rate():
     assert skill.success_rate == 0.5
 
 
+def test_skill_library_prune_demotes_failing_skill():
+    lib = SkillLibrary()
+    lib.add(Skill(id="s1", name="add"))
+    lib.record_use("s1", success=True)
+    lib.record_use("s1", success=False)
+    lib.record_use("s1", success=False)
+    lib.record_use("s1", success=False)
+
+    demoted = lib.prune(min_uses=3, min_success_rate=0.5)
+
+    assert [s.id for s in demoted] == ["s1"]
+    assert lib.get("s1") is None
+
+
+def test_skill_library_prune_keeps_unproven_or_reliable_skills():
+    lib = SkillLibrary()
+    lib.add(Skill(id="new", name="new"))  # never used: unproven, keep
+    lib.add(Skill(id="good", name="good"))
+    lib.record_use("good", success=True)
+    lib.record_use("good", success=True)
+    lib.record_use("good", success=True)
+
+    demoted = lib.prune(min_uses=3, min_success_rate=0.5)
+
+    assert demoted == []
+    assert lib.get("new") is not None
+    assert lib.get("good") is not None
+
+
 def test_discover_skill_creates_on_repeat():
     lib = SkillLibrary()
     decisions = [

@@ -75,6 +75,30 @@ def test_no_duplicate_promotion():
     assert len(library.all()) == 1
 
 
+def test_prune_demotes_failing_skill_and_allows_repromotion():
+    library = SkillLibrary()
+    consolidator = SkillConsolidator(library, min_repeats=2)
+    assert consolidator.record(GOAL, "4") is None
+    assert consolidator.record(GOAL, "4") is not None
+    skill = consolidator.lookup(GOAL)
+    assert skill is not None
+
+    # The cached answer starts failing: 1 success, 3 failures.
+    consolidator.record_use(GOAL, skill.id, success=True)
+    consolidator.record_use(GOAL, skill.id, success=False)
+    consolidator.record_use(GOAL, skill.id, success=False)
+    consolidator.record_use(GOAL, skill.id, success=False)
+
+    demoted = consolidator.prune(min_uses=3, min_success_rate=0.5)
+
+    assert demoted == [skill.id]
+    assert consolidator.lookup(GOAL) is None
+    # Observations were cleared, so a new stable answer can re-promote.
+    assert consolidator.record(GOAL, "5") is None
+    assert consolidator.record(GOAL, "5") is not None
+    assert consolidator.lookup(GOAL).spec["cached_answer"] == "5"
+
+
 # -- Runtime integration -------------------------------------------------------
 
 

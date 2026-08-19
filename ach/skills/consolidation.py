@@ -68,3 +68,24 @@ class SkillConsolidator:
         )
         self.library.add(skill)
         return skill
+
+    def record_use(self, goal: str, skill_id: str, success: bool) -> None:
+        """Record one use of a cached skill so its success rate stays honest."""
+        self.library.record_use(skill_id, success)
+
+    def prune(self, *, min_uses: int = 3, min_success_rate: float = 0.5) -> list[str]:
+        """Demote cached skills that fail too often and allow re-consolidation.
+
+        Delegates to the library's success-rate pruning. For each demoted skill
+        the task's observation history is cleared, so a newly stable answer can
+        be promoted again instead of being shadowed by the stale cache. Returns
+        the demoted skill ids.
+        """
+        demoted = self.library.prune(min_uses=min_uses, min_success_rate=min_success_rate)
+        removed_ids: list[str] = []
+        for skill in demoted:
+            task_key = skill.spec.get("task_key")
+            if task_key is not None:
+                self.observations.pop(task_key, None)
+            removed_ids.append(skill.id)
+        return removed_ids
