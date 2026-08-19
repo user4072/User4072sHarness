@@ -6,7 +6,7 @@ import pytest
 
 from ach.core.agent import Agent
 from ach.core.types import Decision, DecisionKind, StepStats
-from ach.core.uncertainty import SelfConsistencyEstimator
+from ach.core.uncertainty import SelfConsistencyEstimator, vote_margin
 from ach.inference.base import InferenceEngine, InferenceResult
 
 
@@ -85,3 +85,22 @@ def test_budget_exhaustion_stops_sampling():
     assert len(agent.samples) == 1
     assert result.n_samples == 2
     assert result.uncertainty == 0.0
+
+
+def test_agreement_reported():
+    engine = ScriptedEngine(
+        ['{"action":"ANSWER","content":"41"}', '{"action":"ANSWER","content":"42"}']
+    )
+    agent = _agent(engine)
+    first = Decision(kind=DecisionKind.ANSWER, content="42")
+    result = SelfConsistencyEstimator(samples=3).estimate(agent, first)
+    assert abs(result.agreement - 2.0 / 3.0) < 1e-9
+
+
+def test_vote_margin():
+    assert vote_margin(["4", "4", "4"]) == 1.0
+    assert abs(vote_margin(["4", "4", "5"]) - 2.0 / 3.0) < 1e-9
+    assert abs(vote_margin(["4", "5", "6"]) - 1.0 / 3.0) < 1e-9
+    assert vote_margin([]) == 0.0
+    # Empty votes count against the margin.
+    assert vote_margin(["", "", "4"]) == 1.0 / 3.0

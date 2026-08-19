@@ -42,6 +42,10 @@ Adaptive mechanisms (spec §59):
   when uncertainty is high.
 - **Harness-measured uncertainty** — when a model ignores the uncertainty
   protocol, the Harness measures it itself via self-consistency sampling.
+  Probes cost a small `probe_cost` (default 0.1 budget units — a
+  measurement, not a reasoning step, per §17/§20/§29), and thin votes
+  (non-unanimous consensus, narrow ensemble majorities) are verified by a
+  critic before adoption.
 - **Dynamic topology** — similarity edges form and prune from live agent
   state; random shortcuts explore; critic corrections broadcast to graph
   neighbors.
@@ -53,7 +57,8 @@ Adaptive mechanisms (spec §59):
   changed the answer, then suggests a better uncertainty threshold
   (Section 28).
 - **Skill consolidation** — repeated (task, answer) pairs compile into cached
-  skills answered without inference (Sections 14-16).
+  skills answered without inference (Sections 14-16); skills whose recorded
+  success rate falls below a floor are demoted back to inference.
 - **Coarse-graining** — connected agent clusters compress into higher-level
   meta-agents (Sections 22-23).
 - **Runtime learning** — the Harness searches its own policy space
@@ -98,7 +103,11 @@ Each phase has a demonstration experiment under `experiments/`:
 | v9 (Phase 10) | Same Harness across multiple backends | `python -m experiments.v9_model_independence --models ollama:llama3.2:3b,ollama:gemma3:4b --tasks 4` |
 
 `v0` also supports `--mock-mode silent` to simulate a protocol-ignoring model
-and force the self-consistency fallback.
+and force the self-consistency fallback. Policy knobs for that path:
+`probe_cost` (budget per self-consistency sample), `ensemble_margin`
+(minimum majority fraction adopted without verification, default 0.5), and
+`consensus_margin` (minimum agreement adopted without verification,
+default 1.0 = unanimity only).
 
 Against a local Ollama model:
 
@@ -110,7 +119,11 @@ python -m experiments.v0_benchmark --engine ollama --model llama3.2:3b
 
 - **v0**: adaptive critic matches fixed-pipeline quality (8/8) at lower cost
   (11 vs 16) — the §51 minimal viable experiment.
-- **v1**: fixed ensemble is dominated (q=5/8 at cost 24); adaptive critic
+- **v0 silent**: against a model that never reports uncertainty, the
+  self-consistency fallback recovers full quality (8/8, up from 5/8 for
+  one-shot) at cost 17.6 vs 16 for the fixed pipeline. See the note below
+  on why silent mode cannot *beat* the fixed pipeline on this mock.
+- **v1**: fixed ensemble is dominated (q=5/8 at cost 29); adaptive critic
   solves 8/8 at cost 11.
 - **v3**: priority scheduling solves 8/8 under scarce budget where
   insertion-order scheduling solves 0/8.
@@ -123,8 +136,24 @@ python -m experiments.v0_benchmark --engine ollama --model llama3.2:3b
 - **v8**: policy search finds threshold=0.60/critic at efficiency 0.727 vs
   the hand default 0.500, and persists/reloads the learned policy.
 
+### Why silent mode only matches (not beats) the fixed pipeline
+
+The mock's silent regime is adversarial by design: hard tasks (error 0.85)
+fail by drawing small clustered offsets (±1 dominates), so repeated samples
+*agree on the wrong answer* — high measured agreement, genuinely wrong.
+Easy tasks (error 0.3) produce diverse draws, so disagreement flags tasks
+the model usually got right. The self-consistency signal is inverted; no
+threshold separates hard from easy. With `consensus_margin=1.0` every
+non-unanimous task is critic-verified, yielding equal quality at ~10% extra
+cost — the irreducible price of measuring uncertainty when the model will
+not report it. Self-consistency detects *variance*, never *systematic
+error*; the §51 win holds where the signal is honest (calibrated
+self-reports, or real models whose errors are more independent).
+
 ## Roadmap
 
 All phases of Section 49 are implemented. Natural next steps: richer
-decomposers (model-driven), novelty-driven shortcuts, skill demotion from
-success rates, multi-level coarse-graining, and cross-model learned policies.
+decomposers (model-driven), multi-level coarse-graining, cross-model
+learned policies, and the remaining spec sections (§19 energy objective,
+§27 agent death, §29 information value of communication, §42 H1–H8
+evaluation suite).

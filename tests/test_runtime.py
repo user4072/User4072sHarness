@@ -2,10 +2,29 @@
 
 from __future__ import annotations
 
+import pytest
+
 from ach.core.runtime import AdaptivePolicy, Runtime
 from ach.core.task import make_task
+from ach.core.types import StepStats
 from ach.core.uncertainty import SelfConsistencyEstimator
+from ach.inference.base import InferenceEngine, InferenceResult
 from ach.inference.mock import MockEngine
+
+
+class ScriptedEngine(InferenceEngine):
+    """Returns a fixed sequence of answers, one per infer() call."""
+
+    name = "scripted"
+
+    def __init__(self, answers: list[str]):
+        self.answers = list(answers)
+        self.calls = 0
+
+    def infer(self, prompt, budget=None, response_format=None):
+        answer = self.answers[self.calls % len(self.answers)]
+        self.calls += 1
+        return InferenceResult(text=answer, stats=StepStats(total_tokens=1, cost=1.0))
 
 
 def test_runtime_completes_task_with_mock_engine():
@@ -174,3 +193,155 @@ def test_self_consistency_consensus_adopted_without_critic():
 
     assert outcome["answer"] == "10"
     assert outcome["critics_spawned"] == 0
+
+
+# -- Cheap probes and thin-vote verification ---------------------------------
+
+
+def test_probes_cost_probe_cost_not_full_step():
+    # Unanimous consensus: solver (1.0) + two probes at probe_cost (0.1 each),
+    # no critic. Measurement must cost far less than a reasoning step
+    # (Sections 17, 20, 29).
+    engine = ScriptedEngine(['{"action": "ANSWER", "content": "4"}'])
+    policy = AdaptivePolicy(
+        uncertainty_threshold=0.5,
+        estimator=SelfConsistencyEstimator(samples=3),
+        probe_cost=0.1,
+    )
+    runtime = Runtime(engine, budget=20.0, policy=policy)
+    outcome = runtime.run(make_task("What is 2 + 2?", budget=20.0), max_steps=10)
+
+    assert outcome["answer"] == "4"
+    assert outcome["critics_spawned"] == 0
+    assert outcome["resamples"] == 2
+    assert outcome["budget_spent"] == pytest.approx(1.2)
+
+
+def test_thin_consensus_escalates_below_threshold():
+    # Samples split 2/1: measured uncertainty 1/3 is below the 0.5 threshold,
+    # but a 2/3 consensus is weak evidence, so a critic verifies it anyway and
+    # corrects the wrong plurality.
+    engine = ScriptedEngine(
+        [
+            '{"action": "ANSWER", "content": "5"}',   # solver (wrong)
+            '{"action": "ANSWER", "content": "5"}',   # probe 1
+            '{"action": "ANSWER", "content": "4"}',   # probe 2
+            '{"action": "ANSWER", "verdict": "INCORRECT", "correction": "4"}',
+        ]
+    )
+    policy = AdaptivePolicy(
+        uncertainty_threshold=0.5,
+        estimator=SelfConsistencyEstimator(samples=3),
+        probe_cost=0.1,
+    )
+    runtime = Runtime(engine, budget=20.0, policy=policy)
+    outcome = runtime.run(make_task("What is 2 + 2?", budget=20.0), max_steps=10)
+
+    assert outcome["critics_spawned"] == 1
+    assert outcome["critic_overrides"] == 1
+    assert outcome["answer"] == "4"
+    # solver 1.0 + probes 0.2 + critic 1.0
+    assert outcome["budget_spent"] == pytest.approx(2.2)
+    assert "thin_vote" in [e["event"] for e in runtime.trace]
+
+
+def test_unanimous_consensus_needs_no_critic():
+    engine = ScriptedEngine(['{"action": "ANSWER", "content": "4"}'])
+    policy = AdaptivePolicy(
+        uncertainty_threshold=0.5,
+        estimator=SelfConsistencyEstimator(samples=3),
+        consensus_margin=1.0,
+    )
+    runtime = Runtime(engine, budget=20.0, policy=policy)
+    outcome = runtime.run(make_task("What is 2 + 2?", budget=20.0), max_steps=10)
+
+    assert outcome["answer"] == "4"
+    assert outcome["critics_spawned"] == 0
+
+
+def test_low_consensus_margin_adopts_split_vote():
+    # With verification disabled (margin 0.0) the 2/3 plurality is adopted
+    # without a critic — the pre-fix behavior, kept configurable.
+    engine = ScriptedEngine(
+        [
+            '{"action": "ANSWER", "content": "5"}',
+            '{"action": "ANSWER", "content": "5"}',
+            '{"action": "ANSWER", "content": "4"}',
+        ]
+    )
+    policy = AdaptivePolicy(
+        uncertainty_threshold=0.5,
+        estimator=SelfConsistencyEstimator(samples=3),
+        consensus_margin=0.0,
+    )
+    runtime = Runtime(engine, budget=20.0, policy=policy)
+    outcome = runtime.run(make_task("What is 2 + 2?", budget=20.0), max_steps=10)
+
+    assert outcome["answer"] == "5"
+    assert outcome["critics_spawned"] == 0
+
+
+def test_ensemble_tie_verified_by_critic():
+    # No real majority (three different votes): the plurality is verified by
+    # an independent critic instead of being adopted on faith.
+    engine = ScriptedEngine(
+        [
+            "4",  # solver
+            "5",  # member e2
+            "6",  # member e3
+            '{"action": "ANSWER", "verdict": "INCORRECT", "correction": "7"}',
+        ]
+    )
+    policy = AdaptivePolicy(
+        always_spawn=True, escalation="ensemble", ensemble_size=3, ensemble_margin=0.5
+    )
+    runtime = Runtime(engine, budget=20.0, policy=policy)
+    outcome = runtime.run(make_task("What is 2 + 2?", budget=20.0), max_steps=10)
+
+    assert outcome["ensemble_spawned"] == 2
+    assert outcome["critics_spawned"] == 1
+    assert outcome["answer"] == "7"
+    assert outcome["task_state"] == "COMPLETED"
+    assert "verify_vote" in [e["event"] for e in runtime.trace]
+
+
+def test_ensemble_critic_confirms_majority():
+    # Tie verified and confirmed: the plurality stands as the final answer.
+    engine = ScriptedEngine(
+        [
+            "4",
+            "5",
+            "6",
+            '{"action": "ANSWER", "verdict": "CORRECT", "correction": ""}',
+        ]
+    )
+    policy = AdaptivePolicy(
+        always_spawn=True, escalation="ensemble", ensemble_size=3, ensemble_margin=0.5
+    )
+    runtime = Runtime(engine, budget=20.0, policy=policy)
+    outcome = runtime.run(make_task("What is 2 + 2?", budget=20.0), max_steps=10)
+
+    assert outcome["answer"] == "4"
+    assert outcome["critic_overrides"] == 0
+
+
+def test_ensemble_clear_majority_skips_verification():
+    engine = ScriptedEngine(["5", "4", "4"])
+    policy = AdaptivePolicy(
+        always_spawn=True, escalation="ensemble", ensemble_size=3, ensemble_margin=0.5
+    )
+    runtime = Runtime(engine, budget=20.0, policy=policy)
+    outcome = runtime.run(make_task("What is 2 + 2?", budget=20.0), max_steps=10)
+
+    # 2/3 majority meets the 0.5 margin: adopted without a critic.
+    assert outcome["answer"] == "4"
+    assert outcome["critics_spawned"] == 0
+
+
+def test_invalid_margins_rejected():
+    with pytest.raises(ValueError):
+        AdaptivePolicy(ensemble_margin=1.5)
+    with pytest.raises(ValueError):
+        AdaptivePolicy(consensus_margin=-0.1)
+    with pytest.raises(ValueError):
+        AdaptivePolicy(probe_cost=0.0)

@@ -10,7 +10,7 @@ from typing import Any
 
 from ach.core.agent import Agent
 from ach.core.types import AgentStatus, Decision, DecisionKind, Message, TaskState
-from ach.core.uncertainty import majority_vote
+from ach.core.uncertainty import majority_vote, vote_margin
 from ach.memory.memory import MemoryStore
 from ach.scheduling.resource_manager import Budget
 from ach.scheduling.scheduler import Scheduler
@@ -30,12 +30,29 @@ class AdaptivePolicy:
     - ``"critic"``: spawn an independent critic agent to verify the claim; the
       critic's verdict can override the solver's answer.
     - ``"ensemble"``: spawn ``ensemble_size - 1`` additional solver agents with
-      the same goal and adopt the majority vote (Phase 2 multi-agent).
+      the same goal and adopt the majority vote (Phase 2 multi-agent). A vote
+      with no real majority (margin below ``ensemble_margin``) is not adopted
+      on its own: an independent critic verifies the plurality answer, because
+      a thin vote can be a majority of wrong samples (Section 16 hierarchy —
+      cheap vote first, expensive verification only when the vote is weak).
 
     Uncertainty comes from the model's self-report when available, otherwise it
     is measured by the Harness itself via an optional estimator (e.g.
     self-consistency). This keeps the mechanism working with models that ignore
     the structured-output protocol.
+
+    Measuring uncertainty is itself a computation with a cost (Section 17).
+    Each self-consistency probe spends ``probe_cost`` budget — deliberately far
+    below a full reasoning step, since a probe only needs an answer, not
+    reasoning (Section 20: minimum necessary cognition). Backends honor the
+    small budget as a generation-length hint, so the saving is real.
+
+    A measured consensus is only as strong as its agreement. Self-consistency
+    can tell a split answer from a unanimous one, but it cannot tell a
+    confident right answer from a confident wrong one — so a consensus below
+    ``consensus_margin`` agreement is verified by a critic instead of being
+    adopted. The default (1.0) trusts only unanimous consensus; 0.0 adopts any
+    consensus without verification.
 
     Set ``always_spawn=True`` to escalate every answer regardless of uncertainty
     (the fixed-pipeline / fixed-ensemble baseline).
@@ -49,32 +66,54 @@ class AdaptivePolicy:
         always_spawn: bool = False,
         escalation: str = "critic",
         ensemble_size: int = 3,
+        probe_cost: float = 0.1,
+        ensemble_margin: float = 0.5,
+        consensus_margin: float = 1.0,
     ):
         if escalation not in ("critic", "ensemble"):
             raise ValueError(f"unknown escalation mechanism: {escalation}")
         if ensemble_size < 2:
             raise ValueError("ensemble escalation needs at least 2 solvers")
+        if probe_cost <= 0:
+            raise ValueError("probe_cost must be positive")
+        if not 0.0 <= ensemble_margin <= 1.0:
+            raise ValueError("ensemble_margin must be in [0, 1]")
+        if not 0.0 <= consensus_margin <= 1.0:
+            raise ValueError("consensus_margin must be in [0, 1]")
         self.uncertainty_threshold = uncertainty_threshold
         self.enabled = enabled
         self.estimator = estimator
         self.always_spawn = always_spawn
         self.escalation = escalation
         self.ensemble_size = ensemble_size
+        # Budget per self-consistency sample: a cheap measurement, not a full
+        # reasoning step (Sections 17, 20, 29).
+        self.probe_cost = probe_cost
+        # Minimum majority fraction to adopt an ensemble vote without critic
+        # verification. 0.5 accepts a simple majority; 1.0 requires unanimity.
+        self.ensemble_margin = ensemble_margin
+        # Minimum self-consistency agreement to adopt a consensus without
+        # critic verification. 1.0 trusts only a unanimous consensus.
+        self.consensus_margin = consensus_margin
 
     def measure_uncertainty(
         self, agent: Agent, decision: Decision, allocate=None
-    ) -> tuple[float | None, str | None]:
-        """Return ``(uncertainty, consensus)``.
+    ) -> tuple[float | None, str | None, float | None]:
+        """Return ``(uncertainty, consensus, agreement)``.
 
         ``consensus`` is the majority-vote answer when an estimator was used,
-        otherwise None. Either value may be None when unknown.
+        otherwise None. ``agreement`` is the fraction of samples that matched
+        the consensus (1.0 = unanimous), used to decide whether a vote is
+        strong enough to trust without critic verification. Any value may be
+        None when unknown.
         """
         if decision.uncertainty is not None:
-            return float(decision.uncertainty), None
+            return float(decision.uncertainty), None, None
         if self.estimator is not None:
             result = self.estimator.estimate(agent, decision, allocate=allocate)
-            return result.uncertainty, result.consensus
-        return None, None
+            agreement = result.agreement if result.n_samples else None
+            return result.uncertainty, result.consensus, agreement
+        return None, None, None
 
     def should_escalate(self, uncertainty: float | None) -> bool:
         """Decide whether the answer needs additional verification."""
@@ -85,6 +124,20 @@ class AdaptivePolicy:
         if uncertainty is None:
             return False
         return uncertainty >= self.uncertainty_threshold
+
+    def thin_consensus(self, consensus: str | None, agreement: float | None) -> bool:
+        """True when a measured consensus is too weak to adopt unverified.
+
+        Self-consistency measures agreement, not correctness: a split vote can
+        be wrong, and even an agreeing vote can be jointly wrong. Only a
+        consensus meeting ``consensus_margin`` is adopted without independent
+        verification.
+        """
+        if not self.enabled:
+            return False
+        if consensus is None or agreement is None:
+            return False
+        return agreement < self.consensus_margin
 
     # Backwards-compatible alias (escalation used to always mean "spawn critic").
     should_spawn_critic = should_escalate
@@ -315,6 +368,37 @@ class Runtime:
                         done = self._collect_ensemble_vote(current, decision)
                         if done:
                             answer = majority_vote(self._ensemble_votes)
+                            margin = vote_margin(self._ensemble_votes)
+                            if (
+                                self.policy is not None
+                                and margin < self.policy.ensemble_margin
+                            ):
+                                # No real majority: the plurality may be a
+                                # coincidence of wrong samples. An independent
+                                # critic verifies it before adoption.
+                                critic = self._spawn_critic(
+                                    self.agents[self._primary_id],
+                                    Decision(kind=DecisionKind.ANSWER, content=answer),
+                                    task.goal,
+                                )
+                                critic.state["ensemble_claim"] = answer
+                                critics_spawned += 1
+                                self.trace.append(
+                                    {
+                                        "event": "verify_vote",
+                                        "agent": critic.id,
+                                        "content": f"margin={margin:.2f} claim={answer[:120]}",
+                                    }
+                                )
+                                self._escalation_log.append(
+                                    {
+                                        "mechanism": "critic",
+                                        "agent": critic.id,
+                                        "uncertainty": 1.0 - margin,
+                                        "overridden": False,
+                                    }
+                                )
+                                continue
                             if self._pending_ensemble_record is not None:
                                 self._pending_ensemble_record["overridden"] = (
                                     answer != self._ensemble_votes[0]
@@ -332,11 +416,14 @@ class Runtime:
                         continue
 
                     if self.policy is not None:
-                        uncertainty, consensus = self.policy.measure_uncertainty(
+                        uncertainty, consensus, agreement = self.policy.measure_uncertainty(
                             current,
                             decision,
+                            # Probes are measurements, not reasoning steps:
+                            # they spend the policy's cheap probe_cost, not a
+                            # full allocation (Sections 17, 20, 29).
                             allocate=lambda: self.budget_pool.spend(
-                                self.scheduler.allocate(current)
+                                self.policy.probe_cost
                             ),
                         )
                         self.trace.append(
@@ -349,7 +436,21 @@ class Runtime:
                         # Record the measurement so priority-aware scheduling
                         # can favor uncertain agents when budget is scarce.
                         current.state["uncertainty"] = uncertainty
-                        if self.policy.should_escalate(uncertainty):
+                        escalate = self.policy.should_escalate(uncertainty)
+                        # A split consensus is weak evidence: self-consistency
+                        # cannot tell confident-right from confident-wrong, so
+                        # only a consensus meeting the margin is adopted
+                        # without independent verification.
+                        if not escalate and self.policy.thin_consensus(consensus, agreement):
+                            escalate = True
+                            self.trace.append(
+                                {
+                                    "event": "thin_vote",
+                                    "agent": current.id,
+                                    "content": f"agreement={agreement:.2f}",
+                                }
+                            )
+                        if escalate:
                             if self.policy.escalation == "ensemble":
                                 members = self._spawn_ensemble(current, decision)
                                 ensemble_spawned += len(members)
@@ -604,10 +705,28 @@ class Runtime:
             # Local interaction (Section 9.1): tell the critic's neighbors the
             # claim was wrong and what the corrected answer is.
             self._broadcast(critic, f"Correction: {decision.correction}")
+            self._settle_ensemble_record(decision.correction)
             return decision.correction, True
+        ensemble_claim = critic.state.get("ensemble_claim")
+        if ensemble_claim is not None:
+            # The critic verified a thin ensemble vote: the majority stands.
+            self._settle_ensemble_record(ensemble_claim)
+            return ensemble_claim, False
         if solver is not None:
             return solver.decide().content, False
         return None, False
+
+    def _settle_ensemble_record(self, final_answer: str) -> None:
+        """Close the pending ensemble escalation after critic verification.
+
+        Records whether the final answer differs from the original solver's
+        first vote, i.e. whether the escalation changed the outcome.
+        """
+        if self._pending_ensemble_record is None:
+            return
+        first_vote = self._ensemble_votes[0] if self._ensemble_votes else ""
+        self._pending_ensemble_record["overridden"] = final_answer != first_vote
+        self._pending_ensemble_record = None
 
     def _broadcast(self, agent: Agent, claim: str) -> None:
         """Send a message to all graph neighbors of ``agent``."""

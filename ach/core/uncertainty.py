@@ -54,6 +54,20 @@ def majority_vote(answers: list[str]) -> str:
     return originals[top_key]
 
 
+def vote_margin(answers: list[str]) -> float:
+    """Fraction of votes held by the majority answer (1.0 = unanimous).
+
+    Empty votes count against the margin: a split or silent vote is weak
+    evidence. Returns 0.0 when there are no votes at all.
+    """
+    normalized = [normalize_answer(answer) for answer in answers]
+    non_empty = [answer for answer in normalized if answer]
+    if not non_empty:
+        return 0.0
+    _top_key, count = Counter(non_empty).most_common(1)[0]
+    return count / len(normalized)
+
+
 @dataclass(slots=True)
 class ConsistencyResult:
     """Outcome of a self-consistency measurement."""
@@ -62,6 +76,8 @@ class ConsistencyResult:
     # The original (un-normalized) text of the most common answer, or "".
     consensus: str
     n_samples: int
+    # Fraction of samples matching the consensus (1.0 = unanimous).
+    agreement: float = 0.0
 
 
 class SelfConsistencyEstimator:
@@ -72,6 +88,10 @@ class SelfConsistencyEstimator:
     All samples agreeing yields 0.0 (confident); a perfectly split vote yields a
     value approaching 1.0. The ``consensus`` is the original text of the most
     common answer, so the runtime can adopt a better answer than any single sample.
+
+    Each extra sample spends whatever the caller's ``allocate`` callback grants.
+    The adaptive policy grants only its cheap ``probe_cost`` per sample, since a
+    probe needs an answer, not reasoning (Sections 17, 20, 29).
     """
 
     def __init__(self, samples: int = 3):
@@ -105,7 +125,9 @@ class SelfConsistencyEstimator:
 
         non_empty = [a for a in normalized if a]
         if not non_empty:
-            return ConsistencyResult(uncertainty=1.0, consensus="", n_samples=len(normalized))
+            return ConsistencyResult(
+                uncertainty=1.0, consensus="", n_samples=len(normalized), agreement=0.0
+            )
 
         counts = Counter(non_empty)
         top_key, most_common = counts.most_common(1)[0]
@@ -114,4 +136,5 @@ class SelfConsistencyEstimator:
             uncertainty=1.0 - agreement,
             consensus=originals.get(top_key, ""),
             n_samples=len(normalized),
+            agreement=agreement,
         )
