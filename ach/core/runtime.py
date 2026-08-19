@@ -15,6 +15,7 @@ from ach.memory.memory import MemoryStore
 from ach.scheduling.resource_manager import Budget
 from ach.scheduling.scheduler import Scheduler
 from ach.inference.base import InferenceEngine
+from ach.topology.coarse_graining import CoarseGrainer
 from ach.topology.graph import AgentGraph
 from ach.topology.manager import TopologyManager
 from ach.topology.routing import Router
@@ -117,6 +118,7 @@ class Runtime:
         decomposer=None,
         consolidator=None,
         skill_cost: float = 0.1,
+        coarse_grain: bool = False,
         rewire_every: int = 0,
         similarity_threshold: float = 0.3,
         shortcut_probability: float = 0.05,
@@ -141,6 +143,12 @@ class Runtime:
         # skill answers without inference, at ``skill_cost`` budget.
         self.consolidator = consolidator
         self.skill_cost = skill_cost
+        # Phase 8: optional coarse-graining of the final agent population
+        # into higher-level agents (Sections 22-23).
+        self.coarse_grain = coarse_grain
+        self._clusters: list = []
+        self._compression = 0.0
+        self._primary_id = "agent-0"
         # Phase 3: dynamic topology. rewire_every > 0 enables periodic
         # similarity/shortcut rewiring of the agent graph.
         self.rewire_every = rewire_every
@@ -200,7 +208,7 @@ class Runtime:
                     skill_used=skill.id,
                 )
 
-        agent = self.add_agent(Agent(id="agent-0", goal=task.goal, engine=self.engine))
+        agent = self.add_agent(Agent(id=self._primary_id, goal=task.goal, engine=self.engine))
         # The primary solver steps before any pre-registered agents. Reinsert
         # in place so the router's reference to this dict stays valid.
         for key in list(self.agents):
@@ -213,7 +221,7 @@ class Runtime:
             agent.status = AgentStatus.WAITING
             for index, subgoal in enumerate(self._decomposition.subgoals, start=1):
                 subtask = Agent(
-                    id=f"agent-0.s{index}",
+                    id=f"{self._primary_id}.s{index}",
                     goal=subgoal,
                     engine=self.engine,
                     role="subtask",
@@ -238,6 +246,9 @@ class Runtime:
         self._broadcasts = 0
         self._escalation_log = []
         self._pending_ensemble_record = None
+        self._clusters = []
+        self._compression = 0.0
+        self._primary_id = "agent-0"
         while not task.is_complete() and steps < max_steps and not self.budget_pool.exhausted():
             if self.topology is not None and self._rewire_counter % self.rewire_every == 0:
                 for event, source, target in self.topology.rewire(self.agents):
@@ -396,7 +407,7 @@ class Runtime:
             if not movement:
                 break
 
-        final_answer = answer or self.agents["agent-0"].decide().content
+        final_answer = answer or self.agents[self._primary_id].decide().content
         # Consolidate completed answers so repeated tasks become cheap skills.
         if (
             self.consolidator is not None
@@ -404,6 +415,8 @@ class Runtime:
             and task.state == "COMPLETED"
         ):
             self.consolidator.record(task.goal, answer)
+        if self.coarse_grain:
+            self._coarse_grain()
         return self._outcome(
             task,
             final_answer,
@@ -412,6 +425,30 @@ class Runtime:
             critic_overrides=critic_overrides,
             ensemble_spawned=ensemble_spawned,
         )
+
+    def _coarse_grain(self) -> None:
+        """Compress the final population into higher-level agents (Section 22).
+
+        Each connected component with two or more agents becomes a cluster;
+        the cluster's majority answer is materialized as a meta-agent that
+        records the merge of its members.
+        """
+        grainer = CoarseGrainer(self.graph)
+        self._compression = grainer.compression(self.agents)
+        self._clusters = grainer.clusters(self.agents)
+        for cluster in self._clusters:
+            if len(cluster.members) < 2:
+                continue  # nothing to compress
+            meta = grainer.materialize(cluster, self.agents, self.engine)
+            self.add_agent(meta)
+            self.graph.connect(cluster.representative, meta.id)
+            self.trace.append(
+                {
+                    "event": "coarse_grain",
+                    "agent": meta.id,
+                    "content": cluster.summary[:200],
+                }
+            )
 
     def _outcome(
         self,
@@ -444,6 +481,16 @@ class Runtime:
             "edges": self.graph.edge_count(),
             "diversity": self.topology.diversity(self.agents) if self.topology else 0.0,
             "skill_used": skill_used,
+            "clusters": [
+                {
+                    "id": cluster.cluster_id,
+                    "members": list(cluster.members),
+                    "representative": cluster.representative,
+                    "summary": cluster.summary,
+                }
+                for cluster in self._clusters
+            ],
+            "compression": self._compression,
         }
 
     def _apply(self, task: TaskState, agent: Agent, decision) -> None:
@@ -505,18 +552,19 @@ class Runtime:
         """
         count = len(self._decomposition.subgoals)
         results = [
-            self._subtask_answers[f"agent-0.s{index}"] for index in range(1, count + 1)
+            self._subtask_answers[f"{self._primary_id}.s{index}"]
+            for index in range(1, count + 1)
         ]
         composer = Agent(
-            id="agent-0.composer",
+            id=f"{self._primary_id}.composer",
             goal=self._decomposition.combine.format(*results),
             engine=self.engine,
             role="composer",
         )
         self.add_agent(composer)
         for index in range(1, count + 1):
-            composer.merge(self.agents[f"agent-0.s{index}"])
-        self.graph.connect("agent-0", composer.id)
+            composer.merge(self.agents[f"{self._primary_id}.s{index}"])
+        self.graph.connect(self._primary_id, composer.id)
         return composer
 
     def _collect_ensemble_vote(self, member: Agent, decision: Decision) -> bool:
