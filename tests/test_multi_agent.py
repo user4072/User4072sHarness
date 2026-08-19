@@ -162,6 +162,27 @@ def test_message_routed_between_agents():
     assert len(runtime.router.delivered) == 1
 
 
+def test_critic_correction_broadcast_to_neighbors():
+    # Local interaction (Section 9.1): when a critic overturns a claim, the
+    # correction is broadcast to its graph neighbors (the solver).
+    engine = MockEngine(
+        fixed_cost=1.0,
+        solver_uncertainty=0.9,
+        critic_verdict="INCORRECT",
+        critic_correction="42",
+    )
+    runtime = Runtime(engine, budget=10.0, policy=AdaptivePolicy(uncertainty_threshold=0.5))
+    outcome = runtime.run(make_task("What is 6 * 7?", budget=10.0), max_steps=10)
+
+    assert outcome["answer"] == "42"
+    assert outcome["broadcasts"] == 1
+    solver = runtime.agents["agent-0"]
+    assert len(solver.inbox) == 1
+    assert solver.inbox[0].claim == "Correction: 42"
+    events = [e["event"] for e in runtime.trace]
+    assert "broadcast" in events
+
+
 def test_message_broadcast_to_neighbors():
     # agent-0 broadcasts (no receiver) to its graph neighbors.
     engine = ScriptedEngine(

@@ -9,13 +9,14 @@ from __future__ import annotations
 from typing import Any
 
 from ach.core.agent import Agent
-from ach.core.types import AgentStatus, Decision, DecisionKind, TaskState
+from ach.core.types import AgentStatus, Decision, DecisionKind, Message, TaskState
 from ach.core.uncertainty import majority_vote
 from ach.memory.memory import MemoryStore
 from ach.scheduling.resource_manager import Budget
 from ach.scheduling.scheduler import Scheduler
 from ach.inference.base import InferenceEngine
 from ach.topology.graph import AgentGraph
+from ach.topology.manager import TopologyManager
 from ach.topology.routing import Router
 
 
@@ -112,6 +113,10 @@ class Runtime:
         *,
         budget: float = 100.0,
         policy: AdaptivePolicy | None = None,
+        rewire_every: int = 0,
+        similarity_threshold: float = 0.3,
+        shortcut_probability: float = 0.05,
+        topology_seed: int = 0,
     ):
         self.engine = engine
         self.budget_pool = Budget(total=budget)
@@ -124,6 +129,20 @@ class Runtime:
         self.router = Router(self.graph, self.agents)
         self.trace: list[dict[str, Any]] = []
         self.policy = policy
+        # Phase 3: dynamic topology. rewire_every > 0 enables periodic
+        # similarity/shortcut rewiring of the agent graph.
+        self.rewire_every = rewire_every
+        self.topology: TopologyManager | None = None
+        if rewire_every > 0:
+            self.topology = TopologyManager(
+                self.graph,
+                similarity_threshold=similarity_threshold,
+                shortcut_probability=shortcut_probability,
+                seed=topology_seed,
+            )
+        self._rewire_counter = 0
+        self._rewires = 0
+        self._broadcasts = 0
         self._ensemble_votes: list[str] = []
         self._ensemble_expected = 0
 
@@ -152,7 +171,18 @@ class Runtime:
         critics_spawned = 0
         critic_overrides = 0
         ensemble_spawned = 0
+        self._rewire_counter = 0
+        self._rewires = 0
+        self._broadcasts = 0
         while not task.is_complete() and steps < max_steps and not self.budget_pool.exhausted():
+            if self.topology is not None and self._rewire_counter % self.rewire_every == 0:
+                for event, source, target in self.topology.rewire(self.agents):
+                    self.trace.append(
+                        {"event": f"rewire_{event}", "agent": source, "content": target}
+                    )
+                self._rewires += 1
+            self._rewire_counter += 1
+
             for current in self.scheduler.select_agents(list(self.agents.values())):
                 allocation = self.scheduler.allocate(current)
                 spent = self.budget_pool.spend(allocation)
@@ -264,6 +294,10 @@ class Runtime:
             "critic_overrides": critic_overrides,
             "ensemble_spawned": ensemble_spawned,
             "resamples": sum(len(a.samples) for a in self.agents.values()),
+            "rewires": self._rewires,
+            "broadcasts": self._broadcasts,
+            "edges": self.graph.edge_count(),
+            "diversity": self.topology.diversity(self.agents) if self.topology else 0.0,
         }
 
     def _apply(self, task: TaskState, agent: Agent, decision) -> None:
@@ -347,7 +381,19 @@ class Runtime:
             }
         )
         if verdict == "INCORRECT" and decision.correction:
+            # Local interaction (Section 9.1): tell the critic's neighbors the
+            # claim was wrong and what the corrected answer is.
+            self._broadcast(critic, f"Correction: {decision.correction}")
             return decision.correction, True
         if solver is not None:
             return solver.decide().content, False
         return None, False
+
+    def _broadcast(self, agent: Agent, claim: str) -> None:
+        """Send a message to all graph neighbors of ``agent``."""
+        message = Message(sender=agent.id, receiver=None, claim=claim)
+        self.router.route(message)
+        self._broadcasts += 1
+        self.trace.append(
+            {"event": "broadcast", "agent": agent.id, "content": claim[:200]}
+        )
