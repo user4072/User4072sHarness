@@ -9,16 +9,18 @@ Implements the "Minimal Viable Experiment":
         C. Adaptive Harness (critic only when measured uncertainty is high)
 
 The key metric is Efficiency = TaskQuality / ComputeCost. The experiment tests
-H1/H8: does adaptive organization (spawning a critic only under uncertainty)
+H1/H2: does adaptive organization (spawning a critic only under uncertainty)
 preserve quality at lower cost than a fixed pipeline?
 
-Uncertainty is measured by the Harness, not trusted from the model: when the
-solver does not report uncertainty, self-consistency sampling estimates it from
-agreement across repeated answers.
+Uncertainty is a Harness-level signal. The cheap primary source is the model's
+own calibrated self-report; when the model ignores the structured-output
+protocol (--mock-mode silent), the Harness falls back to measuring uncertainty
+itself via self-consistency sampling.
 
 Run offline with the deterministic mock engine:
 
     python -m experiments.v0_benchmark --engine mock
+    python -m experiments.v0_benchmark --engine mock --mock-mode silent
 
 Or against a local Ollama model:
 
@@ -132,18 +134,33 @@ def run_harness(
     )
 
 
-def build_engine(kind: str, model: str, base_url: str) -> InferenceEngine:
+def build_engine(kind: str, model: str, base_url: str, mock_mode: str) -> InferenceEngine:
     if kind == "mock":
-        # solver_uncertainty=None simulates a model that ignores the structured
-        # output protocol, forcing the Harness to measure uncertainty itself.
         # solver_error_rate makes the solver occasionally wrong so verification
         # has something to catch.
-        return MockEngine(
-            fixed_cost=1.0,
-            solver_uncertainty=None,
-            solver_error_rate=0.3,
-            seed=42,
-        )
+        #
+        # calibrated: the model reports calibrated self-uncertainty alongside
+        # each answer (cheap primary signal; the Harness pays nothing extra to
+        # obtain it).
+        #
+        # silent: the model omits the uncertainty field entirely, simulating a
+        # protocol-ignoring model; the Harness must measure uncertainty itself
+        # via self-consistency sampling.
+        if mock_mode == "calibrated":
+            return MockEngine(
+                fixed_cost=1.0,
+                solver_error_rate=0.3,
+                calibrated=True,
+                seed=42,
+            )
+        if mock_mode == "silent":
+            return MockEngine(
+                fixed_cost=1.0,
+                solver_uncertainty=None,
+                solver_error_rate=0.3,
+                seed=42,
+            )
+        raise ValueError(f"unknown mock mode: {mock_mode}")
     if kind == "ollama":
         # Force JSON so the model complies with the decision protocol.
         return OllamaEngine(model=model, base_url=base_url, response_format="json")
@@ -158,6 +175,13 @@ def main() -> None:
     parser.add_argument("--budget", type=float, default=50.0)
     parser.add_argument("--tasks", type=int, default=len(TASKS))
     parser.add_argument(
+        "--mock-mode",
+        choices=["calibrated", "silent"],
+        default="calibrated",
+        help="mock engine uncertainty regime: calibrated self-report or silent "
+        "(protocol-ignoring, forces self-consistency measurement)",
+    )
+    parser.add_argument(
         "--threshold",
         type=float,
         default=0.5,
@@ -171,7 +195,7 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    engine = build_engine(args.engine, args.model, args.base_url)
+    engine = build_engine(args.engine, args.model, args.base_url, args.mock_mode)
     tasks = TASKS[: args.tasks]
 
     estimator = SelfConsistencyEstimator(samples=args.samples)
@@ -180,8 +204,9 @@ def main() -> None:
         uncertainty_threshold=args.threshold, estimator=estimator
     )
 
+    mode = args.mock_mode if args.engine == "mock" else "-"
     print(
-        f"Engine: {engine.name}  |  budget/task: {args.budget}  |  "
+        f"Engine: {engine.name}  |  mode: {mode}  |  budget/task: {args.budget}  |  "
         f"threshold: {args.threshold}  |  samples: {args.samples}"
     )
     print("=" * 108)

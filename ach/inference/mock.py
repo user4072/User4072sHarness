@@ -3,18 +3,25 @@
 The mock never touches the network and always produces a well-formed answer from
 the prompt itself, so the rest of the Harness can be exercised without a model.
 
-It can simulate the adaptive-verification experiment deterministically:
+It simulates a fallible model with three uncertainty regimes:
 
-- ``solver_uncertainty`` controls the uncertainty reported by solver responses,
-  which drives the "spawn a critic when uncertain" policy. When set to None the
-  field is omitted entirely, simulating a model that ignores the structured
-  output protocol; the Harness must then measure uncertainty itself.
 - ``solver_error_rate`` makes the solver occasionally return wrong arithmetic
-  answers, simulating a fallible model.
+  answers. Each wrong answer is drawn from a small set of plausible mistakes,
+  and the draw can be exposed to the model as its own calibrated uncertainty:
+  ``uncertainty = 1 - P(chosen answer)``. A confident (high-probability)
+  mistake reports low uncertainty; a near coin-flip reports high uncertainty.
+  This is the regime where adaptive verification pays off: the model knows
+  when it is guessing, so the Harness only pays for a critic when needed.
+- ``calibrated=True`` reports that drawn uncertainty. With ``calibrated=False``
+  (default) the ``solver_uncertainty`` attribute controls the report: a number
+  overrides it (simulating a miscalibrated model), and None omits the field
+  entirely (simulating a model that ignores the structured-output protocol,
+  forcing the Harness to measure uncertainty itself).
 - ``critic_verdict`` / ``critic_correction`` force critic responses; when left
   as None the critic auto-computes the arithmetic and compares it to the claim.
-- Simple binary arithmetic in the prompt is actually solved, giving the offline
-  benchmark a real quality signal.
+
+Simple binary arithmetic in the prompt is actually solved, giving the offline
+benchmark a real quality signal.
 """
 
 from __future__ import annotations
@@ -31,6 +38,15 @@ from ach.inference.base import InferenceEngine, InferenceResult
 _CRITIC_MARKER = "You are critic agent"
 _ARITH_RE = re.compile(r"(\d+)\s*([+\-*/])\s*(\d+)")
 
+# Plausible arithmetic mistakes: (offset, probability). The probabilities sum
+# to 1 and define the model's calibrated self-uncertainty for each draw.
+_MISTAKES: tuple[tuple[int, float], ...] = (
+    (-1, 0.30),
+    (1, 0.30),
+    (10, 0.20),
+    (-10, 0.20),
+)
+
 
 class MockEngine(InferenceEngine):
     """Deterministic stub backend."""
@@ -44,6 +60,7 @@ class MockEngine(InferenceEngine):
         *,
         solver_uncertainty: float | None = 0.0,
         solver_error_rate: float = 0.0,
+        calibrated: bool = False,
         critic_verdict: str | None = None,
         critic_correction: str | None = None,
         seed: int = 0,
@@ -52,6 +69,7 @@ class MockEngine(InferenceEngine):
         self.fixed_cost = fixed_cost
         self.solver_uncertainty = solver_uncertainty
         self.solver_error_rate = solver_error_rate
+        self.calibrated = calibrated
         self._rng = random.Random(seed)
         # None means "auto-compute": the critic solves the arithmetic in the
         # prompt and compares it with the claim. Explicit values force a verdict.
@@ -93,9 +111,12 @@ class MockEngine(InferenceEngine):
 
         arithmetic = self._try_arithmetic(prompt)
         if arithmetic is not None:
-            arithmetic = self._maybe_corrupt(arithmetic)
+            arithmetic, drawn_uncertainty = self._maybe_corrupt(arithmetic)
             return json.dumps(
-                self._with_uncertainty({"action": "ANSWER", "content": arithmetic}),
+                self._with_uncertainty(
+                    {"action": "ANSWER", "content": arithmetic},
+                    drawn_uncertainty,
+                ),
                 ensure_ascii=False,
             )
 
@@ -106,33 +127,56 @@ class MockEngine(InferenceEngine):
                     "action": "ANSWER",
                     "content": f"mock answer for prompt digest {digest} "
                     f"(prompt tokens ~{len(prompt.split())})",
-                }
+                },
+                0.0,
             ),
             ensure_ascii=False,
         )
 
-    def _with_uncertainty(self, payload: dict) -> dict:
-        if self.solver_uncertainty is not None:
+    def _with_uncertainty(self, payload: dict, drawn: float) -> dict:
+        """Attach the uncertainty the model reports.
+
+        With ``calibrated=True`` the value drawn alongside the answer is
+        reported. Otherwise ``solver_uncertainty`` applies: a number overrides
+        the report (miscalibrated model), and None omits the field entirely
+        (protocol-ignoring model).
+        """
+        if self.calibrated:
+            payload["uncertainty"] = drawn
+        elif self.solver_uncertainty is not None:
             payload["uncertainty"] = self.solver_uncertainty
         return payload
 
-    def _maybe_corrupt(self, answer: str) -> str:
-        """With probability ``solver_error_rate``, return a wrong answer.
+    def _maybe_corrupt(self, answer: str) -> tuple[str, float]:
+        """Possibly return a wrong answer, plus the calibrated uncertainty.
 
-        Simulates a fallible model so that uncertainty estimation and critic
-        verification have something real to catch.
+        With probability ``solver_error_rate`` a plausible mistake is drawn from
+        ``_MISTAKES``; the model's self-uncertainty for that draw is
+        ``1 - P(drawn mistake)``. Correct answers report uncertainty 0.0. This
+        makes errors *detectable* by an uncertainty-driven policy while keeping
+        the cost of detection at zero for confident answers.
         """
         if self.solver_error_rate <= 0.0 or self._rng.random() >= self.solver_error_rate:
-            return answer
+            return answer, 0.0
         try:
             value = float(answer)
         except ValueError:
-            return answer
-        offset = self._rng.choice([-2, -1, 1, 2, 10, -10])
+            return answer, 0.0
+        offset, prob = self._draw_mistake()
         wrong = value + offset
-        if wrong.is_integer():
-            return str(int(wrong))
-        return str(wrong)
+        text = str(int(wrong)) if wrong.is_integer() else str(wrong)
+        return text, 1.0 - prob
+
+    def _draw_mistake(self) -> tuple[int, float]:
+        """Draw a mistake offset according to ``_MISTAKES`` probabilities."""
+        roll = self._rng.random()
+        cumulative = 0.0
+        for offset, prob in _MISTAKES:
+            cumulative += prob
+            if roll < cumulative:
+                return offset, prob
+        offset, prob = _MISTAKES[-1]
+        return offset, prob
 
     @staticmethod
     def _try_arithmetic(prompt: str) -> str | None:
