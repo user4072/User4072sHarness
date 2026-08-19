@@ -9,7 +9,7 @@ from __future__ import annotations
 from typing import Any
 
 from ach.core.agent import Agent
-from ach.core.types import AgentStatus, DecisionKind, TaskState
+from ach.core.types import AgentStatus, Decision, DecisionKind, TaskState
 from ach.memory.memory import MemoryStore
 from ach.scheduling.resource_manager import Budget
 from ach.scheduling.scheduler import Scheduler
@@ -17,10 +17,52 @@ from ach.inference.base import InferenceEngine
 from ach.topology.graph import AgentGraph
 
 
-class Runtime:
-    """Minimal static Harness: one virtual agent, one memory, one scheduler."""
+class AdaptivePolicy:
+    """The first adaptive mechanism (Section 59).
 
-    def __init__(self, engine: InferenceEngine, *, budget: float = 100.0):
+    Rule: if a solver's reported uncertainty is high, spawn an independent
+    critic agent to verify the claim. The critic's verdict can override the
+    solver's answer.
+    """
+
+    def __init__(self, uncertainty_threshold: float = 0.5, enabled: bool = True):
+        self.uncertainty_threshold = uncertainty_threshold
+        self.enabled = enabled
+
+    def should_spawn_critic(self, decision: Decision) -> bool:
+        if not self.enabled:
+            return False
+        if decision.kind is not DecisionKind.ANSWER:
+            return False
+        uncertainty = decision.uncertainty
+        if uncertainty is None:
+            return False
+        return uncertainty >= self.uncertainty_threshold
+
+    def critic_spec(self, agent: Agent, decision: Decision) -> dict[str, Any]:
+        return {
+            "goal": f"Verify claim: {decision.content[:200]}",
+            "role": "critic",
+            "suffix": "critic",
+            "claim": decision.content,
+        }
+
+
+class Runtime:
+    """Minimal Harness: virtual agents, one memory, one scheduler.
+
+    With ``policy=None`` this is the Phase 1 static harness (one agent, no
+    adaptation). With an :class:`AdaptivePolicy` it becomes the Section 59
+    experiment: spawn a critic when uncertainty is high.
+    """
+
+    def __init__(
+        self,
+        engine: InferenceEngine,
+        *,
+        budget: float = 100.0,
+        policy: AdaptivePolicy | None = None,
+    ):
         self.engine = engine
         self.budget_pool = Budget(total=budget)
         self.memory = MemoryStore()
@@ -28,6 +70,7 @@ class Runtime:
         self.graph = AgentGraph()
         self.agents: dict[str, Agent] = {}
         self.trace: list[dict[str, Any]] = []
+        self.policy = policy
 
     # -- setup ----------------------------------------------------
 
@@ -44,6 +87,8 @@ class Runtime:
 
         steps = 0
         answer = None
+        critics_spawned = 0
+        critic_overrides = 0
         while not task.is_complete() and steps < max_steps and not self.budget_pool.exhausted():
             for current in self.scheduler.select_agents(list(self.agents.values())):
                 allocation = self.scheduler.allocate(current)
@@ -62,7 +107,31 @@ class Runtime:
                         "content": decision.content[:200],
                     }
                 )
+
                 if decision.kind is DecisionKind.ANSWER:
+                    if current.role == "critic":
+                        final, overridden = self._apply_critic_verdict(current, decision)
+                        if final is not None:
+                            answer = final
+                        if overridden:
+                            critic_overrides += 1
+                        task.mark_complete()
+                        break
+
+                    if self.policy is not None and self.policy.should_spawn_critic(decision):
+                        critic = self._spawn_critic(current, decision)
+                        critics_spawned += 1
+                        self.trace.append(
+                            {
+                                "event": "spawn_critic",
+                                "agent": critic.id,
+                                "content": decision.content[:200],
+                            }
+                        )
+                        # Solver parks until the critic rules.
+                        current.status = AgentStatus.WAITING
+                        continue
+
                     answer = decision.content
                     task.mark_complete()
                     break
@@ -79,6 +148,8 @@ class Runtime:
             "budget_spent": self.budget_pool.total - self.budget_pool.remaining,
             "total_tokens": sum(a.stats.total_tokens for a in self.agents.values()),
             "num_agents": len(self.agents),
+            "critics_spawned": critics_spawned,
+            "critic_overrides": critic_overrides,
         }
 
     def _apply(self, task: TaskState, agent: Agent, decision) -> None:
@@ -90,3 +161,40 @@ class Runtime:
             self.add_agent(child)
         elif decision.kind is DecisionKind.TERMINATE:
             agent.terminate()
+
+    def _spawn_critic(self, solver: Agent, decision: Decision) -> Agent:
+        spec = self.policy.critic_spec(solver, decision)
+        critic = Agent(
+            id=f"{solver.id}.critic",
+            goal=spec["goal"],
+            engine=self.engine,
+            role="critic",
+        )
+        critic.state["claim"] = spec["claim"]
+        critic.state["solver"] = solver.id
+        self.add_agent(critic)
+        self.graph.connect(solver.id, critic.id)
+        return critic
+
+    def _apply_critic_verdict(self, critic: Agent, decision: Decision) -> tuple[str | None, bool]:
+        """Return ``(final_answer, was_overridden)`` given a critic decision.
+
+        ``was_overridden`` is True only when the critic's correction replaces the
+        solver's answer (verdict INCORRECT). A CORRECT verdict lets the solver's
+        original answer stand and is not counted as an override.
+        """
+        solver_id = critic.state.get("solver")
+        solver = self.agents.get(solver_id) if solver_id else None
+        verdict = (decision.verdict or "").upper()
+        self.trace.append(
+            {
+                "event": "critic_verdict",
+                "agent": critic.id,
+                "content": verdict or "UNKNOWN",
+            }
+        )
+        if verdict == "INCORRECT" and decision.correction:
+            return decision.correction, True
+        if solver is not None:
+            return solver.decide().content, False
+        return None, False

@@ -21,6 +21,21 @@ def test_parse_decision_json_answer():
     assert decision.content == "42"
 
 
+def test_parse_decision_answer_key_without_action():
+    raw = json.dumps({"answer": 402})
+    decision = parse_decision(raw)
+    assert decision.kind is DecisionKind.ANSWER
+    assert decision.content == "402"
+
+
+def test_parse_decision_critic_shape():
+    raw = json.dumps({"verdict": "INCORRECT", "correction": "391"})
+    decision = parse_decision(raw)
+    assert decision.kind is DecisionKind.ANSWER
+    assert decision.verdict == "INCORRECT"
+    assert decision.correction == "391"
+
+
 def test_parse_decision_plain_text_is_answer():
     decision = parse_decision("just some text")
     assert decision.kind is DecisionKind.ANSWER

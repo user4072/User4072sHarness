@@ -30,6 +30,7 @@ class OllamaEngine(InferenceEngine):
         num_predict: int = 1024,
         token_cost: float = 0.0,
         fixed_cost: float = 1.0,
+        response_format: str | None = None,
         **options: Any,
     ):
         self.model = model
@@ -38,9 +39,16 @@ class OllamaEngine(InferenceEngine):
         self.num_predict = num_predict
         self.token_cost = token_cost
         self.fixed_cost = fixed_cost
+        # "json" forces valid JSON output on Ollama; None leaves the model free.
+        self.response_format = response_format
         self.extra_options = options
 
-    def infer(self, prompt: str, budget: float | None = None) -> InferenceResult:
+    def infer(
+        self,
+        prompt: str,
+        budget: float | None = None,
+        response_format: str | None = None,
+    ) -> InferenceResult:
         payload: dict[str, Any] = {
             "model": self.model,
             "prompt": prompt,
@@ -50,6 +58,9 @@ class OllamaEngine(InferenceEngine):
                 **self.extra_options,
             },
         }
+        fmt = response_format if response_format is not None else self.response_format
+        if fmt is not None:
+            payload["format"] = fmt
         request = urllib.request.Request(
             f"{self.base_url}/api/generate",
             data=json.dumps(payload).encode("utf-8"),

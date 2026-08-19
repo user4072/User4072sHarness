@@ -28,10 +28,18 @@ class InferenceEngine(ABC):
     name: str = "base"
 
     @abstractmethod
-    def infer(self, prompt: str, budget: float | None = None) -> InferenceResult:
+    def infer(
+        self,
+        prompt: str,
+        budget: float | None = None,
+        response_format: str | None = None,
+    ) -> InferenceResult:
         """Run inference on ``prompt``.
 
         ``budget`` is a hint for how much computation the caller is willing to
         spend. Concrete backends may ignore it or use it to cap output length.
+
+        ``response_format`` optionally constrains the output shape (e.g. "json"
+        on Ollama). Backends that cannot honor it should ignore it.
         """
         raise NotImplementedError

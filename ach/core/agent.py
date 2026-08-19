@@ -24,9 +24,15 @@ from ach.inference.base import InferenceEngine
 def parse_decision(raw: str) -> Decision:
     """Parse model output into a structured Decision.
 
-    Accepts either a JSON object with an ``action`` field or plain text (which is
-    treated as a final ANSWER). Never raises: malformed output degrades gracefully
-    to CONTINUE with the raw text in the reasoning trace.
+    Accepts either a JSON object or plain text (treated as a final ANSWER).
+    Never raises: malformed output degrades gracefully to CONTINUE with the raw
+    text in the reasoning trace.
+
+    JSON handling is tolerant of the shapes small models actually produce:
+
+    - ``{"action": "ANSWER", "content": ...}``  (the requested protocol)
+    - ``{"answer": ...}`` or ``{"content": ...}``  (missing ``action``)
+    - ``{"verdict": ..., "correction": ...}``      (critic responses)
     """
     text = raw.strip()
     if text.startswith("{") and text.endswith("}"):
@@ -34,19 +40,26 @@ def parse_decision(raw: str) -> Decision:
             data = json.loads(text)
         except json.JSONDecodeError:
             return Decision(kind=DecisionKind.CONTINUE, reasoning_trace=[text])
+        if not isinstance(data, dict):
+            return Decision(kind=DecisionKind.CONTINUE, reasoning_trace=[text])
+
         action = str(data.get("action", "ANSWER")).upper()
         try:
             kind = DecisionKind(action)
         except ValueError:
             kind = DecisionKind.CONTINUE
-        content = data.get("content", "")
+
+        content = data.get("content", data.get("answer", ""))
         if not isinstance(content, str):
             content = json.dumps(content, ensure_ascii=False)
+
         return Decision(
             kind=kind,
             content=content,
             confidence=data.get("confidence"),
             uncertainty=data.get("uncertainty"),
+            verdict=data.get("verdict"),
+            correction=data.get("correction"),
         )
 
     if text:
@@ -59,6 +72,7 @@ class Agent:
     id: str
     goal: str
     engine: InferenceEngine
+    role: str = "solver"
     status: AgentStatus = AgentStatus.ACTIVE
     budget: float = 1.0
     state: dict[str, Any] = field(default_factory=dict)
@@ -78,7 +92,7 @@ class Agent:
 
     def reason(self, budget: float | None = None) -> Decision:
         prompt = self._build_prompt()
-        result = self.engine.infer(prompt, budget=budget)
+        result = self.engine.infer(prompt, budget=budget, response_format="json")
         self.stats = _merge_stats(self.stats, result.stats)
         decision = parse_decision(result.text)
         self.history.append(decision)
@@ -101,6 +115,7 @@ class Agent:
             id=f"{self.id}.{specification.get('suffix', 'c')}",
             goal=child_goal,
             engine=self.engine,
+            role=specification.get("role", "solver"),
         )
         self.state.setdefault("children", []).append(child.id)
         return child
@@ -117,6 +132,8 @@ class Agent:
     # -- internals -------------------------------------------------
 
     def _build_prompt(self) -> str:
+        if self.role == "critic":
+            return self._build_critic_prompt()
         prompt = (
             f"You are agent {self.id}.\n"
             f"Goal: {self.goal}\n"
@@ -127,6 +144,17 @@ class Agent:
             "REFLECT, TERMINATE, STORE_MEMORY, RETRIEVE."
         )
         return prompt
+
+    def _build_critic_prompt(self) -> str:
+        claim = self.state.get("claim", "")
+        return (
+            f"You are critic agent {self.id}. Independently verify this claim.\n"
+            f"Claim: {claim}\n"
+            "Respond with a JSON object: {\"action\": \"ANSWER\", "
+            "\"verdict\": \"CORRECT\" or \"INCORRECT\", "
+            "\"correction\": \"the correct answer if INCORRECT, else empty\", "
+            "\"confidence\": 0.0-1.0}."
+        )
 
 
 def _merge_stats(a: StepStats, b: StepStats) -> StepStats:

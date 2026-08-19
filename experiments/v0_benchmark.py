@@ -1,15 +1,18 @@
-"""V0 benchmark: Baseline A (one-shot) vs. Baseline D (Adaptive Harness).
+"""V0 benchmark: Baseline A vs B vs C (Section 48 / Section 51).
 
-Implements the "Minimal Viable Experiment" from Section 51 of the spec:
+Implements the "Minimal Viable Experiment":
 
     Fixed LLM + fixed total compute budget
     Compare:
         A. One-shot LLM
-        D. Adaptive Harness
+        B. Fixed pipeline (solver + critic, always)
+        C. Adaptive Harness (critic only when solver uncertainty is high)
 
-The key metric is Efficiency = TaskQuality / ComputeCost.
+The key metric is Efficiency = TaskQuality / ComputeCost. The experiment tests
+H1/H8: does adaptive organization (spawning a critic only under uncertainty)
+preserve quality at lower cost than a fixed pipeline?
 
-Run with the deterministic mock engine (offline, no model needed):
+Run offline with the deterministic mock engine:
 
     python -m experiments.v0_benchmark --engine mock
 
@@ -21,25 +24,24 @@ Or against a local Ollama model:
 from __future__ import annotations
 
 import argparse
-import json
 import time
 from dataclasses import dataclass, field
 from typing import Any
 
-from ach.core.runtime import Runtime
+from ach.core.runtime import AdaptivePolicy, Runtime
 from ach.core.task import make_task
 from ach.inference.base import InferenceEngine
-from ach.inference.mock import MockEngine
 from ach.inference.llm import OllamaEngine
+from ach.inference.mock import MockEngine
 
 
-# A small set of tasks where computation structure matters.
-TASKS: list[str] = [
-    "What is 17 * 23?",
-    "List three prime numbers greater than 10.",
-    "Summarize the concept of coarse-graining in one sentence.",
-    "If a train travels 120 km in 2 hours, what is its average speed?",
-    "Name two programming languages commonly used for data science.",
+# Verifiable tasks: (goal, expected answer substring).
+TASKS: list[tuple[str, str]] = [
+    ("What is 17 * 23? Reply with just the number.", "391"),
+    ("What is 128 + 274? Reply with just the number.", "402"),
+    ("What is 91 - 37? Reply with just the number.", "54"),
+    ("What is 15 * 12? Reply with just the number.", "180"),
+    ("What is 1000 / 8? Reply with just the number.", "125"),
 ]
 
 
@@ -54,6 +56,8 @@ class RunResult:
     latency_ms: float = 0.0
     steps: int = 0
     num_agents: int = 0
+    critics_spawned: int = 0
+    critic_overrides: int = 0
     extra: dict[str, Any] = field(default_factory=dict)
 
     @property
@@ -61,52 +65,72 @@ class RunResult:
         return self.quality / self.cost if self.cost > 0 else float("inf")
 
 
-def run_baseline_a(engine: InferenceEngine, task_goal: str) -> RunResult:
-    """Baseline A: a single direct inference call."""
+def score(answer: str, expected: str | None) -> float:
+    """Quality: exact-substring match when an expected answer is known."""
+    if not answer:
+        return 0.0
+    if expected is None:
+        return 1.0
+    return 1.0 if expected in answer else 0.0
+
+
+def run_one_shot(engine: InferenceEngine, goal: str, expected: str | None) -> RunResult:
     started = time.perf_counter()
-    result = engine.infer(task_goal)
+    result = engine.infer(goal)
     latency_ms = (time.perf_counter() - started) * 1000.0
     answer = result.text.strip()
     return RunResult(
         name="A: one-shot",
-        task=task_goal,
+        task=goal,
         answer=answer,
-        quality=1.0 if answer else 0.0,
+        quality=score(answer, expected),
         cost=result.stats.cost,
         tokens=result.stats.total_tokens,
         latency_ms=latency_ms,
         steps=1,
-        num_agents=0,
     )
 
 
-def run_baseline_d(engine: InferenceEngine, task_goal: str, budget: float) -> RunResult:
-    """Baseline D: the Adaptive Harness runtime."""
-    task = make_task(task_goal, budget=budget)
-    runtime = Runtime(engine, budget=budget)
+def run_harness(
+    engine: InferenceEngine,
+    goal: str,
+    expected: str | None,
+    *,
+    name: str,
+    policy: AdaptivePolicy | None,
+    budget: float,
+) -> RunResult:
+    task = make_task(goal, budget=budget)
+    runtime = Runtime(engine, budget=budget, policy=policy)
     started = time.perf_counter()
     outcome = runtime.run(task, max_steps=20)
     latency_ms = (time.perf_counter() - started) * 1000.0
     answer = (outcome.get("answer") or "").strip()
     return RunResult(
-        name="D: harness",
-        task=task_goal,
+        name=name,
+        task=goal,
         answer=answer,
-        quality=1.0 if answer else 0.0,
+        quality=score(answer, expected),
         cost=outcome.get("budget_spent", 0.0),
         tokens=outcome.get("total_tokens", 0),
         latency_ms=latency_ms,
         steps=outcome.get("steps", 0),
         num_agents=outcome.get("num_agents", 0),
+        critics_spawned=outcome.get("critics_spawned", 0),
+        critic_overrides=outcome.get("critic_overrides", 0),
         extra={"task_state": outcome.get("task_state")},
     )
 
 
 def build_engine(kind: str, model: str, base_url: str) -> InferenceEngine:
     if kind == "mock":
-        return MockEngine(fixed_cost=1.0)
+        # Solver reports low uncertainty -> the adaptive policy should NOT
+        # spawn critics, demonstrating selective verification.
+        return MockEngine(fixed_cost=1.0, solver_uncertainty=0.2)
     if kind == "ollama":
-        return OllamaEngine(model=model, base_url=base_url)
+        # Force JSON so the model complies with the decision protocol and
+        # reports uncertainty, which drives the adaptive policy.
+        return OllamaEngine(model=model, base_url=base_url, response_format="json")
     raise ValueError(f"unknown engine kind: {kind}")
 
 
@@ -117,39 +141,55 @@ def main() -> None:
     parser.add_argument("--base-url", default="http://localhost:11434")
     parser.add_argument("--budget", type=float, default=50.0)
     parser.add_argument("--tasks", type=int, default=len(TASKS))
+    parser.add_argument(
+        "--threshold",
+        type=float,
+        default=0.5,
+        help="uncertainty threshold for spawning a critic (adaptive policy)",
+    )
     args = parser.parse_args()
 
     engine = build_engine(args.engine, args.model, args.base_url)
     tasks = TASKS[: args.tasks]
 
-    print(f"Engine: {engine.name}  |  budget per task: {args.budget}")
-    print("=" * 78)
+    fixed_policy = AdaptivePolicy(uncertainty_threshold=0.0)   # always verify
+    adaptive_policy = AdaptivePolicy(uncertainty_threshold=args.threshold)
+
+    print(f"Engine: {engine.name}  |  budget/task: {args.budget}  |  threshold: {args.threshold}")
+    print("=" * 100)
 
     rows: list[RunResult] = []
-    for goal in tasks:
-        a = run_baseline_a(engine, goal)
-        d = run_baseline_d(engine, goal, args.budget)
-        rows.extend([a, d])
-        print(f"\nTask: {goal}")
-        for r in (a, d):
+    for goal, expected in tasks:
+        a = run_one_shot(engine, goal, expected)
+        b = run_harness(engine, goal, expected, name="B: fixed", policy=fixed_policy, budget=args.budget)
+        c = run_harness(engine, goal, expected, name="C: adaptive", policy=adaptive_policy, budget=args.budget)
+        rows.extend([a, b, c])
+        print(f"\nTask: {goal}   (expected: {expected})")
+        for r in (a, b, c):
             print(
-                f"  {r.name:<14} quality={r.quality:.2f} cost={r.cost:8.2f} "
-                f"tokens={r.tokens:6d} steps={r.steps:2d} agents={r.num_agents} "
-                f"eff={r.efficiency:8.3f}"
+                f"  {r.name:<12} q={r.quality:.0f} cost={r.cost:7.2f} tokens={r.tokens:6d} "
+                f"steps={r.steps:2d} agents={r.num_agents} critics={r.critics_spawned} "
+                f"overrides={r.critic_overrides} eff={r.efficiency:7.3f}"
             )
-            print(f"    answer: {r.answer[:120]}")
+            print(f"    answer: {r.answer[:110]}")
 
-    print("\n" + "=" * 78)
+    print("\n" + "=" * 100)
     print("Summary")
-    for name in ("A: one-shot", "D: harness"):
+    header = (
+        f"  {'baseline':<12} {'quality':>8} {'cost':>8} {'tokens':>8} "
+        f"{'critics':>8} {'efficiency':>11}"
+    )
+    print(header)
+    for name in ("A: one-shot", "B: fixed", "C: adaptive"):
         subset = [r for r in rows if r.name == name]
         total_cost = sum(r.cost for r in subset)
         total_quality = sum(r.quality for r in subset)
         total_tokens = sum(r.tokens for r in subset)
+        total_critics = sum(r.critics_spawned for r in subset)
         avg_eff = total_quality / total_cost if total_cost else float("inf")
         print(
-            f"  {name:<14} quality={total_quality:.2f} cost={total_cost:8.2f} "
-            f"tokens={total_tokens:6d} efficiency={avg_eff:8.3f}"
+            f"  {name:<12} {total_quality:8.2f} {total_cost:8.2f} {total_tokens:8d} "
+            f"{total_critics:8d} {avg_eff:11.3f}"
         )
 
 

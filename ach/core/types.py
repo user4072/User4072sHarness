@@ -97,6 +97,9 @@ class Decision:
     memory: list[tuple[str, Any]] = field(default_factory=list)
     confidence: float | None = None
     uncertainty: float | None = None
+    # Critic-only fields: verdict on a claim and a corrected answer.
+    verdict: str | None = None
+    correction: str | None = None
 
 
 @dataclass(slots=True)
