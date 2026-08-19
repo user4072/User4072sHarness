@@ -136,6 +136,27 @@ python -m experiments.v0_benchmark --engine ollama --model llama3.2:3b
 - **v8**: policy search finds threshold=0.60/critic at efficiency 0.727 vs
   the hand default 0.500, and persists/reloads the learned policy.
 
+### Real models (local Ollama, 4 tasks, live runs)
+
+Small local models do not follow the uncertainty protocol, so baseline C
+runs entirely on the self-consistency path with cheap probes:
+
+| Backend | A one-shot | B fixed | C adaptive |
+| ------- | ---------- | ------- | ---------- |
+| `llama3.2:3b` | 2/4 @ 4.0 | 2/4 @ 9.0 | **3/4 @ 5.8** |
+| `gemma3:4b` | 0/4 @ 4.0 | 4/4 @ 8.0 | **4/4 @ 4.8** |
+
+C beats B on both models — exactly the regime the mock cannot show:
+real-model errors are independent enough that self-consistency is an
+honest signal, so unanimous probes (cost 1.2/task) replace full critic
+steps (cost 2.0/task). Numbers vary run to run (live LLMs); the
+efficiency gap is stable. Reproduce with:
+
+```sh
+python -m experiments.v0_benchmark --engine ollama --model llama3.2:3b --tasks 4
+python -m experiments.v9_model_independence --models ollama:llama3.2:3b,ollama:gemma3:4b --tasks 4
+```
+
 ### Why silent mode only matches (not beats) the fixed pipeline
 
 The mock's silent regime is adversarial by design: hard tasks (error 0.85)
