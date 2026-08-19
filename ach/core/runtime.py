@@ -115,6 +115,8 @@ class Runtime:
         policy: AdaptivePolicy | None = None,
         priority=None,
         decomposer=None,
+        consolidator=None,
+        skill_cost: float = 0.1,
         rewire_every: int = 0,
         similarity_threshold: float = 0.3,
         shortcut_probability: float = 0.05,
@@ -135,6 +137,10 @@ class Runtime:
         self.decomposer = decomposer
         self._decomposition = None
         self._subtask_answers: dict[str, str] = {}
+        # Phase 7: optional skill consolidation (Sections 14-16). A cached
+        # skill answers without inference, at ``skill_cost`` budget.
+        self.consolidator = consolidator
+        self.skill_cost = skill_cost
         # Phase 3: dynamic topology. rewire_every > 0 enables periodic
         # similarity/shortcut rewiring of the agent graph.
         self.rewire_every = rewire_every
@@ -173,6 +179,27 @@ class Runtime:
             self.decomposer.decompose(task.goal) if self.decomposer is not None else None
         )
         self._subtask_answers = {}
+
+        # Cost-aware inference hierarchy (Section 16): a consolidated skill
+        # answers cheaper than any engine call.
+        if self.consolidator is not None:
+            skill = self.consolidator.lookup(task.goal)
+            if skill is not None:
+                self.budget_pool.spend(self.skill_cost)
+                task.mark_complete()
+                self.trace.append(
+                    {"event": "skill_hit", "agent": "harness", "content": skill.id}
+                )
+                return self._outcome(
+                    task,
+                    str(skill.spec.get("cached_answer", "")),
+                    steps=0,
+                    critics_spawned=0,
+                    critic_overrides=0,
+                    ensemble_spawned=0,
+                    skill_used=skill.id,
+                )
+
         agent = self.add_agent(Agent(id="agent-0", goal=task.goal, engine=self.engine))
         # The primary solver steps before any pre-registered agents. Reinsert
         # in place so the router's reference to this dict stays valid.
@@ -370,9 +397,36 @@ class Runtime:
                 break
 
         final_answer = answer or self.agents["agent-0"].decide().content
+        # Consolidate completed answers so repeated tasks become cheap skills.
+        if (
+            self.consolidator is not None
+            and answer is not None
+            and task.state == "COMPLETED"
+        ):
+            self.consolidator.record(task.goal, answer)
+        return self._outcome(
+            task,
+            final_answer,
+            steps=steps,
+            critics_spawned=critics_spawned,
+            critic_overrides=critic_overrides,
+            ensemble_spawned=ensemble_spawned,
+        )
+
+    def _outcome(
+        self,
+        task: TaskState,
+        answer: str,
+        *,
+        steps: int,
+        critics_spawned: int,
+        critic_overrides: int,
+        ensemble_spawned: int,
+        skill_used: str | None = None,
+    ) -> dict[str, Any]:
         return {
             "task_state": task.state,
-            "answer": final_answer,
+            "answer": answer,
             "steps": steps,
             "budget_spent": self.budget_pool.total - self.budget_pool.remaining,
             "budget_exhausted": self.budget_pool.exhausted(),
@@ -389,6 +443,7 @@ class Runtime:
             "escalations": list(self._escalation_log),
             "edges": self.graph.edge_count(),
             "diversity": self.topology.diversity(self.agents) if self.topology else 0.0,
+            "skill_used": skill_used,
         }
 
     def _apply(self, task: TaskState, agent: Agent, decision) -> None:
