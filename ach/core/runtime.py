@@ -149,6 +149,11 @@ class Runtime:
         self._rewire_counter = 0
         self._rewires = 0
         self._broadcasts = 0
+        # Phase 6: metacognition observes these. Each entry records the
+        # uncertainty that triggered an escalation and whether it changed the
+        # final answer ("overridden").
+        self._escalation_log: list[dict[str, Any]] = []
+        self._pending_ensemble_record: dict[str, Any] | None = None
         self._ensemble_votes: list[str] = []
         self._ensemble_expected = 0
 
@@ -204,6 +209,8 @@ class Runtime:
         self._rewire_counter = 0
         self._rewires = 0
         self._broadcasts = 0
+        self._escalation_log = []
+        self._pending_ensemble_record = None
         while not task.is_complete() and steps < max_steps and not self.budget_pool.exhausted():
             if self.topology is not None and self._rewire_counter % self.rewire_every == 0:
                 for event, source, target in self.topology.rewire(self.agents):
@@ -270,6 +277,11 @@ class Runtime:
                         done = self._collect_ensemble_vote(current, decision)
                         if done:
                             answer = majority_vote(self._ensemble_votes)
+                            if self._pending_ensemble_record is not None:
+                                self._pending_ensemble_record["overridden"] = (
+                                    answer != self._ensemble_votes[0]
+                                )
+                                self._pending_ensemble_record = None
                             self.trace.append(
                                 {
                                     "event": "ensemble_result",
@@ -310,6 +322,15 @@ class Runtime:
                                         "content": decision.content[:200],
                                     }
                                 )
+                                self._escalation_log.append(
+                                    {
+                                        "mechanism": "ensemble",
+                                        "agent": current.id,
+                                        "uncertainty": uncertainty,
+                                        "overridden": False,
+                                    }
+                                )
+                                self._pending_ensemble_record = self._escalation_log[-1]
                             else:
                                 critic = self._spawn_critic(current, decision, task.goal)
                                 critics_spawned += 1
@@ -318,6 +339,14 @@ class Runtime:
                                         "event": "spawn_critic",
                                         "agent": critic.id,
                                         "content": decision.content[:200],
+                                    }
+                                )
+                                self._escalation_log.append(
+                                    {
+                                        "mechanism": "critic",
+                                        "agent": critic.id,
+                                        "uncertainty": uncertainty,
+                                        "overridden": False,
                                     }
                                 )
                             # Solver parks until the escalation resolves.
@@ -357,6 +386,7 @@ class Runtime:
             "resamples": sum(len(a.samples) for a in self.agents.values()),
             "rewires": self._rewires,
             "broadcasts": self._broadcasts,
+            "escalations": list(self._escalation_log),
             "edges": self.graph.edge_count(),
             "diversity": self.topology.diversity(self.agents) if self.topology else 0.0,
         }
@@ -456,6 +486,10 @@ class Runtime:
         solver_id = critic.state.get("solver")
         solver = self.agents.get(solver_id) if solver_id else None
         verdict = (decision.verdict or "").upper()
+        overridden = verdict == "INCORRECT" and bool(decision.correction)
+        for entry in self._escalation_log:
+            if entry["agent"] == critic.id:
+                entry["overridden"] = overridden
         self.trace.append(
             {
                 "event": "critic_verdict",
@@ -463,7 +497,7 @@ class Runtime:
                 "content": verdict or "UNKNOWN",
             }
         )
-        if verdict == "INCORRECT" and decision.correction:
+        if overridden:
             # Local interaction (Section 9.1): tell the critic's neighbors the
             # claim was wrong and what the corrected answer is.
             self._broadcast(critic, f"Correction: {decision.correction}")

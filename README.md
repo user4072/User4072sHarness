@@ -11,10 +11,12 @@ architecture.
 ## Status
 
 Phase 0 (formalization), Phase 1 (static harness), Phase 2 (multi-agent),
-Phase 3 (dynamic topology), and Phase 4 (resource allocation) are implemented:
+Phase 3 (dynamic topology), Phase 4 (resource allocation), Phase 5
+(spawn/merge), and Phase 6 (metacognition) are implemented:
 
 - `ach/core/` — `TaskState`, `Agent`, `Decision`, `Message`, runtime loop,
-  self-consistency uncertainty estimation
+  self-consistency uncertainty estimation, arithmetic decomposition,
+  `MetaMonitor` (self-evaluation and threshold adaptation)
 - `ach/inference/` — `InferenceEngine` interface, deterministic `MockEngine`
   (fallible, with task-dependent difficulty and calibrated/miscalibrated
   uncertainty regimes), `OllamaEngine` adapter (stdlib-only HTTP client)
@@ -38,6 +40,11 @@ Adaptive mechanisms (spec §59):
   graph neighbors.
 - **Budget-aware scheduling** (Phase 4) — when budget is scarce,
   high-priority (uncertain) agents act first.
+- **Decomposition & composition** (Phase 5) — compound tasks split into
+  subtask agents and merged by a higher-level composer (Section 21).
+- **Metacognition** (Phase 6) — the runtime logs every escalation and whether
+  it changed the answer, then suggests a better uncertainty threshold
+  (Section 28).
 
 ## Setup
 
@@ -99,6 +106,22 @@ Scarce budget with priority on vs off:
 python -m experiments.v3_allocation
 ```
 
+### v4 — decomposition & composition (Phase 5)
+
+Compound arithmetic that defeats a single call:
+
+```sh
+python -m experiments.v4_decompose --engine mock
+```
+
+### v5 — metacognition (Phase 6)
+
+The runtime observes its own escalations and adapts the threshold:
+
+```sh
+python -m experiments.v5_metacognition --engine mock
+```
+
 Against a local Ollama model:
 
 ```sh
@@ -108,6 +131,6 @@ python -m experiments.v1_multi_agent --engine ollama --model llama3.2:3b
 
 ## Roadmap
 
-See Section 49 of the specification. Next phases: spawn/merge (Phase 5),
-metacognition (Phase 6), skill consolidation (Phase 7), coarse-graining
-(Phase 8), runtime learning (Phase 9), model independence (Phase 10).
+See Section 49 of the specification. Next phases: skill consolidation
+(Phase 7), coarse-graining (Phase 8), runtime learning (Phase 9), model
+independence (Phase 10).
