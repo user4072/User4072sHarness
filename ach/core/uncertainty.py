@@ -25,8 +25,33 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
     from ach.core.types import Decision
 
 
-def _normalize(text: str) -> str:
+def normalize_answer(text: str) -> str:
+    """Normalize an answer for comparison: trim, lowercase, collapse whitespace."""
     return " ".join(text.strip().lower().split())
+
+
+# Backwards-compatible internal alias.
+_normalize = normalize_answer
+
+
+def majority_vote(answers: list[str]) -> str:
+    """Return the most common answer by normalized majority vote.
+
+    Ties resolve to the answer that appeared first. Empty input yields "".
+    Used by the ensemble escalation to aggregate parallel solvers.
+    """
+    originals: dict[str, str] = {}
+    normalized: list[str] = []
+    for answer in answers:
+        key = normalize_answer(answer)
+        if not key:
+            continue
+        normalized.append(key)
+        originals.setdefault(key, answer.strip())
+    if not normalized:
+        return ""
+    top_key, _count = Counter(normalized).most_common(1)[0]
+    return originals[top_key]
 
 
 @dataclass(slots=True)
@@ -66,7 +91,7 @@ class SelfConsistencyEstimator:
         normalized: list[str] = []
 
         def record(content: str) -> None:
-            key = _normalize(content)
+            key = normalize_answer(content)
             normalized.append(key)
             originals.setdefault(key, content.strip())
 

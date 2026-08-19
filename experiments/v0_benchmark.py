@@ -68,6 +68,7 @@ class RunResult:
     num_agents: int = 0
     critics_spawned: int = 0
     critic_overrides: int = 0
+    ensemble_spawned: int = 0
     resamples: int = 0
     extra: dict[str, Any] = field(default_factory=dict)
 
@@ -129,15 +130,40 @@ def run_harness(
         num_agents=outcome.get("num_agents", 0),
         critics_spawned=outcome.get("critics_spawned", 0),
         critic_overrides=outcome.get("critic_overrides", 0),
+        ensemble_spawned=outcome.get("ensemble_spawned", 0),
         resamples=outcome.get("resamples", 0),
         extra={"task_state": outcome.get("task_state")},
     )
 
 
-def build_engine(kind: str, model: str, base_url: str, mock_mode: str) -> InferenceEngine:
+def build_difficulty(
+    tasks: list[tuple[str, str]], hard: float, hard_every: int
+) -> dict[str, float]:
+    """Mark every ``hard_every``-th task as hard: task key -> error rate.
+
+    Mixes easy and hard tasks so a single model is reliable on some inputs and
+    unreliable on others — the regime where adaptive organization pays off.
+    """
+    difficulty: dict[str, float] = {}
+    for index, (goal, _expected) in enumerate(tasks):
+        if index % hard_every == 0:
+            key = MockEngine.task_key_fn(goal)
+            if key:
+                difficulty[key] = hard
+    return difficulty
+
+
+def build_engine(
+    kind: str,
+    model: str,
+    base_url: str,
+    mock_mode: str,
+    error_rate: float,
+    difficulty: dict[str, float],
+) -> InferenceEngine:
     if kind == "mock":
-        # solver_error_rate makes the solver occasionally wrong so verification
-        # has something to catch.
+        # solver_error_rate is the easy-task error rate; ``difficulty`` raises
+        # it for the hard tasks.
         #
         # calibrated: the model reports calibrated self-uncertainty alongside
         # each answer (cheap primary signal; the Harness pays nothing extra to
@@ -149,15 +175,17 @@ def build_engine(kind: str, model: str, base_url: str, mock_mode: str) -> Infere
         if mock_mode == "calibrated":
             return MockEngine(
                 fixed_cost=1.0,
-                solver_error_rate=0.3,
-                calibrated=True,
+                solver_error_rate=error_rate,
+                difficulty=difficulty,
+                uncertainty_mode="calibrated",
                 seed=42,
             )
         if mock_mode == "silent":
             return MockEngine(
                 fixed_cost=1.0,
                 solver_uncertainty=None,
-                solver_error_rate=0.3,
+                solver_error_rate=error_rate,
+                difficulty=difficulty,
                 seed=42,
             )
         raise ValueError(f"unknown mock mode: {mock_mode}")
@@ -193,10 +221,31 @@ def main() -> None:
         default=3,
         help="self-consistency samples used when the model reports no uncertainty",
     )
+    parser.add_argument(
+        "--difficulty",
+        type=float,
+        default=0.3,
+        help="solver error rate on easy tasks",
+    )
+    parser.add_argument(
+        "--hard",
+        type=float,
+        default=0.85,
+        help="solver error rate on hard tasks",
+    )
+    parser.add_argument(
+        "--hard-every",
+        type=int,
+        default=3,
+        help="mark every Nth task as hard",
+    )
     args = parser.parse_args()
 
-    engine = build_engine(args.engine, args.model, args.base_url, args.mock_mode)
     tasks = TASKS[: args.tasks]
+    difficulty = build_difficulty(tasks, args.hard, args.hard_every)
+    engine = build_engine(
+        args.engine, args.model, args.base_url, args.mock_mode, args.difficulty, difficulty
+    )
 
     estimator = SelfConsistencyEstimator(samples=args.samples)
     fixed_policy = AdaptivePolicy(always_spawn=True)  # verify every answer
@@ -209,13 +258,28 @@ def main() -> None:
         f"Engine: {engine.name}  |  mode: {mode}  |  budget/task: {args.budget}  |  "
         f"threshold: {args.threshold}  |  samples: {args.samples}"
     )
+    print(
+        f"Difficulty: easy={args.difficulty} hard={args.hard} "
+        f"(hard tasks: {len(difficulty)})"
+    )
     print("=" * 108)
+
+    def fresh_engine() -> InferenceEngine:
+        return build_engine(
+            args.engine, args.model, args.base_url, args.mock_mode, args.difficulty, difficulty
+        )
 
     rows: list[RunResult] = []
     for goal, expected in tasks:
-        a = run_one_shot(engine, goal, expected)
-        b = run_harness(engine, goal, expected, name="B: fixed", policy=fixed_policy, budget=args.budget)
-        c = run_harness(engine, goal, expected, name="C: adaptive", policy=adaptive_policy, budget=args.budget)
+        # Fresh engine per (task, baseline): every baseline faces the same
+        # solver errors on the same task, keeping the comparison fair.
+        a = run_one_shot(fresh_engine(), goal, expected)
+        b = run_harness(
+            fresh_engine(), goal, expected, name="B: fixed", policy=fixed_policy, budget=args.budget,
+        )
+        c = run_harness(
+            fresh_engine(), goal, expected, name="C: adaptive", policy=adaptive_policy, budget=args.budget,
+        )
         rows.extend([a, b, c])
         print(f"\nTask: {goal}   (expected: {expected})")
         for r in (a, b, c):

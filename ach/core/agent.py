@@ -21,6 +21,32 @@ from ach.core.types import (
 from ach.inference.base import InferenceEngine
 
 
+def _message_from_dict(data: dict[str, Any]) -> Message:
+    """Build a Message from a lenient dict shape.
+
+    Accepts ``to``/``receiver`` for the recipient and ``claim``/``content`` for
+    the payload text. The sender is left empty; the runtime stamps it.
+    """
+    receiver = data.get("to") or data.get("receiver")
+    if receiver is not None:
+        receiver = str(receiver)
+    claim = data.get("claim", data.get("content", ""))
+    if not isinstance(claim, str):
+        claim = json.dumps(claim, ensure_ascii=False)
+    confidence = data.get("confidence")
+    uncertainty = data.get("uncertainty")
+    return Message(
+        sender="",
+        receiver=receiver,
+        goal=str(data.get("goal", "")),
+        claim=claim,
+        confidence=float(confidence) if isinstance(confidence, (int, float)) else 1.0,
+        uncertainty=float(uncertainty) if isinstance(uncertainty, (int, float)) else 0.0,
+        requested_action=str(data.get("requested_action", "")),
+        payload=data.get("payload") if isinstance(data.get("payload"), dict) else {},
+    )
+
+
 def parse_decision(raw: str) -> Decision:
     """Parse model output into a structured Decision.
 
@@ -33,6 +59,8 @@ def parse_decision(raw: str) -> Decision:
     - ``{"action": "ANSWER", "content": ...}``  (the requested protocol)
     - ``{"answer": ...}`` or ``{"content": ...}``  (missing ``action``)
     - ``{"verdict": ..., "correction": ...}``      (critic responses)
+    - ``{"action": "MESSAGE", "to": ..., "content": ...}`` or a ``messages``
+      list of such dicts                             (inter-agent messages)
     """
     text = raw.strip()
     if text.startswith("{") and text.endswith("}"):
@@ -53,9 +81,26 @@ def parse_decision(raw: str) -> Decision:
         if not isinstance(content, str):
             content = json.dumps(content, ensure_ascii=False)
 
+        messages: list[Message] = []
+        spawn_spec: dict[str, Any] = {}
+        if kind is DecisionKind.MESSAGE:
+            raw_messages = data.get("messages")
+            if isinstance(raw_messages, list):
+                for item in raw_messages:
+                    if isinstance(item, dict):
+                        messages.append(_message_from_dict(item))
+            elif content or data.get("to") or data.get("receiver"):
+                messages.append(_message_from_dict(data))
+        elif kind is DecisionKind.SPAWN:
+            spec = data.get("spec") or data.get("spawn_spec") or {}
+            if isinstance(spec, dict):
+                spawn_spec = spec
+
         return Decision(
             kind=kind,
             content=content,
+            messages=messages,
+            spawn_spec=spawn_spec,
             confidence=data.get("confidence"),
             uncertainty=data.get("uncertainty"),
             verdict=data.get("verdict"),
@@ -81,6 +126,8 @@ class Agent:
     history: list[Decision] = field(default_factory=list)
     # Extra samples taken for uncertainty measurement (self-consistency).
     samples: list[Decision] = field(default_factory=list)
+    # Messages received from other agents (Phase 2 local interaction).
+    inbox: list[Message] = field(default_factory=list)
 
     # -- Section 45 lifecycle surface ------------------------------
 
@@ -120,7 +167,13 @@ class Agent:
         return decision
 
     def communicate(self, message: Message) -> None:
-        self.state.setdefault("last_message", message.to_dict())
+        """Receive a message from another agent.
+
+        Messages accumulate in ``inbox`` and are surfaced in the agent's prompt
+        context, so agents sharing one model can still influence each other.
+        """
+        self.inbox.append(message)
+        self.state["last_message"] = message.to_dict()
 
     def request_resource(self, amount: float) -> None:
         self.state["requested_budget"] = amount
@@ -155,6 +208,7 @@ class Agent:
             f"Goal: {self.goal}\n"
             f"Context: {json.dumps(self.state, ensure_ascii=False)}\n"
             f"Memory view: {json.dumps(self.memory_view, ensure_ascii=False)}\n"
+            f"Messages: {json.dumps([m.to_dict() for m in self.inbox], ensure_ascii=False)}\n"
             "Respond with a JSON object: {\"action\": \"ANSWER\", \"content\": \"...\"}.\n"
             "Allowed actions: ANSWER, CONTINUE, SPAWN, MESSAGE, REQUEST_HELP, "
             "REFLECT, TERMINATE, STORE_MEMORY, RETRIEVE."

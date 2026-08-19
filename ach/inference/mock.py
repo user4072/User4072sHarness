@@ -3,20 +3,25 @@
 The mock never touches the network and always produces a well-formed answer from
 the prompt itself, so the rest of the Harness can be exercised without a model.
 
-It simulates a fallible model with three uncertainty regimes:
+It simulates a fallible model with task-dependent difficulty:
 
-- ``solver_error_rate`` makes the solver occasionally return wrong arithmetic
-  answers. Each wrong answer is drawn from a small set of plausible mistakes,
-  and the draw can be exposed to the model as its own calibrated uncertainty:
-  ``uncertainty = 1 - P(chosen answer)``. A confident (high-probability)
-  mistake reports low uncertainty; a near coin-flip reports high uncertainty.
-  This is the regime where adaptive verification pays off: the model knows
-  when it is guessing, so the Harness only pays for a critic when needed.
-- ``calibrated=True`` reports that drawn uncertainty. With ``calibrated=False``
-  (default) the ``solver_uncertainty`` attribute controls the report: a number
-  overrides it (simulating a miscalibrated model), and None omits the field
-  entirely (simulating a model that ignores the structured-output protocol,
-  forcing the Harness to measure uncertainty itself).
+- ``solver_error_rate`` is the default probability of a wrong answer.
+  ``difficulty`` maps a task key (``"a op b"`` extracted from the prompt) to a
+  per-task error rate, so benchmarks can mix easy and hard tasks: the same
+  model that is reliable on easy arithmetic becomes unreliable on hard inputs.
+- Each wrong answer is drawn from a small set of plausible mistakes.
+- ``uncertainty_mode`` controls what the model reports about its own answer:
+
+  - ``"none"``: the ``solver_uncertainty`` attribute applies: a number
+    overrides the report (miscalibrated model), and None omits the field
+    entirely (protocol-ignoring model; the Harness must measure uncertainty).
+  - ``"calibrated"``: the report is ``1 - P(drawn mistake)`` for wrong answers
+    and 0.0 for correct ones. The model knows when it is guessing, so an
+    uncertainty-driven policy gets a free, honest signal.
+  - ``"flat"``: the report is a constant ``0.5 * (1 + error_rate)`` for the
+    task, independent of the actual draw — a miscalibrated model that cannot
+    tell its confident mistakes from its correct answers.
+
 - ``critic_verdict`` / ``critic_correction`` force critic responses; when left
   as None the critic auto-computes the arithmetic and compares it to the claim.
 
@@ -60,21 +65,40 @@ class MockEngine(InferenceEngine):
         *,
         solver_uncertainty: float | None = 0.0,
         solver_error_rate: float = 0.0,
-        calibrated: bool = False,
+        difficulty: dict[str, float] | None = None,
+        uncertainty_mode: str = "none",
         critic_verdict: str | None = None,
         critic_correction: str | None = None,
         seed: int = 0,
     ):
+        if uncertainty_mode not in ("none", "calibrated", "flat"):
+            raise ValueError(f"unknown uncertainty_mode: {uncertainty_mode}")
         self.token_cost = token_cost
         self.fixed_cost = fixed_cost
         self.solver_uncertainty = solver_uncertainty
         self.solver_error_rate = solver_error_rate
-        self.calibrated = calibrated
+        self.difficulty = dict(difficulty) if difficulty else {}
+        self.uncertainty_mode = uncertainty_mode
         self._rng = random.Random(seed)
         # None means "auto-compute": the critic solves the arithmetic in the
         # prompt and compares it with the claim. Explicit values force a verdict.
         self.critic_verdict = critic_verdict
         self.critic_correction = critic_correction
+
+    @staticmethod
+    def task_key_fn(prompt: str) -> str | None:
+        """Identify the task in a prompt as ``"a op b"`` for difficulty lookup."""
+        match = _ARITH_RE.search(prompt)
+        if match is None:
+            return None
+        return f"{match.group(1)} {match.group(2)} {match.group(3)}"
+
+    def error_rate_for(self, prompt: str) -> float:
+        """Return the error rate for the task in ``prompt``."""
+        key = self.task_key_fn(prompt)
+        if key is not None and key in self.difficulty:
+            return self.difficulty[key]
+        return self.solver_error_rate
 
     def infer(
         self,
@@ -111,11 +135,13 @@ class MockEngine(InferenceEngine):
 
         arithmetic = self._try_arithmetic(prompt)
         if arithmetic is not None:
-            arithmetic, drawn_uncertainty = self._maybe_corrupt(arithmetic)
+            error_rate = self.error_rate_for(prompt)
+            arithmetic, drawn_uncertainty = self._maybe_corrupt(arithmetic, error_rate)
             return json.dumps(
                 self._with_uncertainty(
                     {"action": "ANSWER", "content": arithmetic},
                     drawn_uncertainty,
+                    error_rate,
                 ),
                 ensure_ascii=False,
             )
@@ -129,34 +155,29 @@ class MockEngine(InferenceEngine):
                     f"(prompt tokens ~{len(prompt.split())})",
                 },
                 0.0,
+                self.solver_error_rate,
             ),
             ensure_ascii=False,
         )
 
-    def _with_uncertainty(self, payload: dict, drawn: float) -> dict:
-        """Attach the uncertainty the model reports.
-
-        With ``calibrated=True`` the value drawn alongside the answer is
-        reported. Otherwise ``solver_uncertainty`` applies: a number overrides
-        the report (miscalibrated model), and None omits the field entirely
-        (protocol-ignoring model).
-        """
-        if self.calibrated:
+    def _with_uncertainty(self, payload: dict, drawn: float, error_rate: float) -> dict:
+        """Attach the uncertainty the model reports, per ``uncertainty_mode``."""
+        if self.uncertainty_mode == "calibrated":
             payload["uncertainty"] = drawn
+        elif self.uncertainty_mode == "flat":
+            payload["uncertainty"] = 0.5 * (1.0 + error_rate)
         elif self.solver_uncertainty is not None:
             payload["uncertainty"] = self.solver_uncertainty
         return payload
 
-    def _maybe_corrupt(self, answer: str) -> tuple[str, float]:
+    def _maybe_corrupt(self, answer: str, error_rate: float) -> tuple[str, float]:
         """Possibly return a wrong answer, plus the calibrated uncertainty.
 
-        With probability ``solver_error_rate`` a plausible mistake is drawn from
-        ``_MISTAKES``; the model's self-uncertainty for that draw is
-        ``1 - P(drawn mistake)``. Correct answers report uncertainty 0.0. This
-        makes errors *detectable* by an uncertainty-driven policy while keeping
-        the cost of detection at zero for confident answers.
+        With probability ``error_rate`` a plausible mistake is drawn from
+        ``_MISTAKES``; the calibrated self-uncertainty for that draw is
+        ``1 - P(drawn mistake)``. Correct answers report uncertainty 0.0.
         """
-        if self.solver_error_rate <= 0.0 or self._rng.random() >= self.solver_error_rate:
+        if error_rate <= 0.0 or self._rng.random() >= error_rate:
             return answer, 0.0
         try:
             value = float(answer)

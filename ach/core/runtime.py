@@ -10,26 +10,33 @@ from typing import Any
 
 from ach.core.agent import Agent
 from ach.core.types import AgentStatus, Decision, DecisionKind, TaskState
+from ach.core.uncertainty import majority_vote
 from ach.memory.memory import MemoryStore
 from ach.scheduling.resource_manager import Budget
 from ach.scheduling.scheduler import Scheduler
 from ach.inference.base import InferenceEngine
 from ach.topology.graph import AgentGraph
+from ach.topology.routing import Router
 
 
 class AdaptivePolicy:
     """The first adaptive mechanism (Section 59).
 
-    Rule: if a solver's uncertainty is high, spawn an independent critic agent to
-    verify the claim. The critic's verdict can override the solver's answer.
+    Rule: if a solver's uncertainty is high, escalate verification. The
+    escalation mechanism is chosen by ``escalation``:
+
+    - ``"critic"``: spawn an independent critic agent to verify the claim; the
+      critic's verdict can override the solver's answer.
+    - ``"ensemble"``: spawn ``ensemble_size - 1`` additional solver agents with
+      the same goal and adopt the majority vote (Phase 2 multi-agent).
 
     Uncertainty comes from the model's self-report when available, otherwise it
     is measured by the Harness itself via an optional estimator (e.g.
     self-consistency). This keeps the mechanism working with models that ignore
     the structured-output protocol.
 
-    Set ``always_spawn=True`` to verify every answer regardless of uncertainty
-    (the fixed-pipeline baseline).
+    Set ``always_spawn=True`` to escalate every answer regardless of uncertainty
+    (the fixed-pipeline / fixed-ensemble baseline).
     """
 
     def __init__(
@@ -38,11 +45,19 @@ class AdaptivePolicy:
         enabled: bool = True,
         estimator=None,
         always_spawn: bool = False,
+        escalation: str = "critic",
+        ensemble_size: int = 3,
     ):
+        if escalation not in ("critic", "ensemble"):
+            raise ValueError(f"unknown escalation mechanism: {escalation}")
+        if ensemble_size < 2:
+            raise ValueError("ensemble escalation needs at least 2 solvers")
         self.uncertainty_threshold = uncertainty_threshold
         self.enabled = enabled
         self.estimator = estimator
         self.always_spawn = always_spawn
+        self.escalation = escalation
+        self.ensemble_size = ensemble_size
 
     def measure_uncertainty(
         self, agent: Agent, decision: Decision, allocate=None
@@ -59,7 +74,8 @@ class AdaptivePolicy:
             return result.uncertainty, result.consensus
         return None, None
 
-    def should_spawn_critic(self, uncertainty: float | None) -> bool:
+    def should_escalate(self, uncertainty: float | None) -> bool:
+        """Decide whether the answer needs additional verification."""
         if not self.enabled:
             return False
         if self.always_spawn:
@@ -67,6 +83,9 @@ class AdaptivePolicy:
         if uncertainty is None:
             return False
         return uncertainty >= self.uncertainty_threshold
+
+    # Backwards-compatible alias (escalation used to always mean "spawn critic").
+    should_spawn_critic = should_escalate
 
     def critic_spec(self, agent: Agent, decision: Decision, task_goal: str = "") -> dict[str, Any]:
         return {
@@ -84,7 +103,7 @@ class Runtime:
 
     With ``policy=None`` this is the Phase 1 static harness (one agent, no
     adaptation). With an :class:`AdaptivePolicy` it becomes the Section 59
-    experiment: spawn a critic when uncertainty is high.
+    experiment: escalate (critic or ensemble) when uncertainty is high.
     """
 
     def __init__(
@@ -100,8 +119,13 @@ class Runtime:
         self.scheduler = Scheduler()
         self.graph = AgentGraph()
         self.agents: dict[str, Agent] = {}
+        # The router sees the live agent registry so spawned agents are
+        # reachable immediately.
+        self.router = Router(self.graph, self.agents)
         self.trace: list[dict[str, Any]] = []
         self.policy = policy
+        self._ensemble_votes: list[str] = []
+        self._ensemble_expected = 0
 
     # -- setup ----------------------------------------------------
 
@@ -113,13 +137,21 @@ class Runtime:
 
     def run(self, task: TaskState, *, max_steps: int = 100) -> dict[str, Any]:
         """Run the loop until the task completes, a limit is hit, or budget is gone."""
+        self._ensemble_votes = []
+        self._ensemble_expected = 0
         agent = self.add_agent(Agent(id="agent-0", goal=task.goal, engine=self.engine))
+        # The primary solver steps before any pre-registered agents. Reinsert
+        # in place so the router's reference to this dict stays valid.
+        for key in list(self.agents):
+            if key != agent.id:
+                self.agents[key] = self.agents.pop(key)
         self.trace.append({"event": "spawn", "agent": agent.id})
 
         steps = 0
         answer = None
         critics_spawned = 0
         critic_overrides = 0
+        ensemble_spawned = 0
         while not task.is_complete() and steps < max_steps and not self.budget_pool.exhausted():
             for current in self.scheduler.select_agents(list(self.agents.values())):
                 allocation = self.scheduler.allocate(current)
@@ -149,6 +181,21 @@ class Runtime:
                         task.mark_complete()
                         break
 
+                    if current.role == "ensemble":
+                        done = self._collect_ensemble_vote(current, decision)
+                        if done:
+                            answer = majority_vote(self._ensemble_votes)
+                            self.trace.append(
+                                {
+                                    "event": "ensemble_result",
+                                    "agent": current.id,
+                                    "content": answer[:200],
+                                }
+                            )
+                            task.mark_complete()
+                            break
+                        continue
+
                     if self.policy is not None:
                         uncertainty, consensus = self.policy.measure_uncertainty(
                             current,
@@ -164,21 +211,32 @@ class Runtime:
                                 "content": str(uncertainty),
                             }
                         )
-                        if self.policy.should_spawn_critic(uncertainty):
-                            critic = self._spawn_critic(current, decision, task.goal)
-                            critics_spawned += 1
-                            self.trace.append(
-                                {
-                                    "event": "spawn_critic",
-                                    "agent": critic.id,
-                                    "content": decision.content[:200],
-                                }
-                            )
-                            # Solver parks until the critic rules.
+                        if self.policy.should_escalate(uncertainty):
+                            if self.policy.escalation == "ensemble":
+                                members = self._spawn_ensemble(current, decision)
+                                ensemble_spawned += len(members)
+                                self.trace.append(
+                                    {
+                                        "event": "spawn_ensemble",
+                                        "agent": current.id,
+                                        "content": decision.content[:200],
+                                    }
+                                )
+                            else:
+                                critic = self._spawn_critic(current, decision, task.goal)
+                                critics_spawned += 1
+                                self.trace.append(
+                                    {
+                                        "event": "spawn_critic",
+                                        "agent": critic.id,
+                                        "content": decision.content[:200],
+                                    }
+                                )
+                            # Solver parks until the escalation resolves.
                             current.status = AgentStatus.WAITING
                             continue
 
-                        # No critic: adopt the majority vote when one exists.
+                        # No escalation: adopt the majority vote when one exists.
                         if consensus:
                             decision = Decision(
                                 kind=DecisionKind.ANSWER,
@@ -204,6 +262,7 @@ class Runtime:
             "num_agents": len(self.agents),
             "critics_spawned": critics_spawned,
             "critic_overrides": critic_overrides,
+            "ensemble_spawned": ensemble_spawned,
             "resamples": sum(len(a.samples) for a in self.agents.values()),
         }
 
@@ -214,6 +273,11 @@ class Runtime:
         elif decision.kind is DecisionKind.SPAWN and decision.spawn_spec:
             child = agent.spawn(decision.spawn_spec)
             self.add_agent(child)
+        elif decision.kind is DecisionKind.MESSAGE:
+            for message in decision.messages:
+                if not message.sender:
+                    message.sender = agent.id
+                self.router.route(message)
         elif decision.kind is DecisionKind.TERMINATE:
             agent.terminate()
 
@@ -231,6 +295,39 @@ class Runtime:
         self.add_agent(critic)
         self.graph.connect(solver.id, critic.id)
         return critic
+
+    def _spawn_ensemble(self, solver: Agent, decision: Decision) -> list[Agent]:
+        """Spawn additional solvers for a majority-vote verification.
+
+        The original solver's answer is the first vote; each spawned member
+        contributes one more. Members re-solve the original goal independently.
+        """
+        self._ensemble_votes = [decision.content]
+        self._ensemble_expected = self.policy.ensemble_size
+        members: list[Agent] = []
+        for index in range(2, self.policy.ensemble_size + 1):
+            member = Agent(
+                id=f"{solver.id}.e{index}",
+                goal=solver.goal,
+                engine=self.engine,
+                role="ensemble",
+            )
+            self.add_agent(member)
+            self.graph.connect(solver.id, member.id)
+            members.append(member)
+        return members
+
+    def _collect_ensemble_vote(self, member: Agent, decision: Decision) -> bool:
+        """Record an ensemble member's answer; return True when voting is done."""
+        self._ensemble_votes.append(decision.content)
+        self.trace.append(
+            {
+                "event": "ensemble_vote",
+                "agent": member.id,
+                "content": decision.content[:200],
+            }
+        )
+        return len(self._ensemble_votes) >= self._ensemble_expected
 
     def _apply_critic_verdict(self, critic: Agent, decision: Decision) -> tuple[str | None, bool]:
         """Return ``(final_answer, was_overridden)`` given a critic decision.
