@@ -70,6 +70,7 @@ class RunResult:
     critic_overrides: int = 0
     ensemble_spawned: int = 0
     resamples: int = 0
+    energy: float = 0.0
     extra: dict[str, Any] = field(default_factory=dict)
 
     @property
@@ -100,6 +101,9 @@ def run_one_shot(engine: InferenceEngine, goal: str, expected: str | None) -> Ru
         tokens=result.stats.total_tokens,
         latency_ms=latency_ms,
         steps=1,
+        # Section 19 energy for a bare call: cost plus one structural unit
+        # (the single inference), with no measured uncertainty or messaging.
+        energy=result.stats.cost + 1.0,
     )
 
 
@@ -132,6 +136,7 @@ def run_harness(
         critic_overrides=outcome.get("critic_overrides", 0),
         ensemble_spawned=outcome.get("ensemble_spawned", 0),
         resamples=outcome.get("resamples", 0),
+        energy=outcome.get("energy", 0.0),
         extra={"task_state": outcome.get("task_state")},
     )
 
@@ -294,7 +299,7 @@ def main() -> None:
     print("Summary")
     header = (
         f"  {'baseline':<12} {'quality':>8} {'cost':>8} {'tokens':>8} "
-        f"{'critics':>8} {'resamples':>10} {'efficiency':>11}"
+        f"{'critics':>8} {'resamples':>10} {'energy':>8} {'efficiency':>11}"
     )
     print(header)
     for name in ("A: one-shot", "B: fixed", "C: adaptive"):
@@ -304,10 +309,11 @@ def main() -> None:
         total_tokens = sum(r.tokens for r in subset)
         total_critics = sum(r.critics_spawned for r in subset)
         total_resamples = sum(r.resamples for r in subset)
+        total_energy = sum(r.energy for r in subset)
         avg_eff = total_quality / total_cost if total_cost else float("inf")
         print(
             f"  {name:<12} {total_quality:8.2f} {total_cost:8.2f} {total_tokens:8d} "
-            f"{total_critics:8d} {total_resamples:10d} {avg_eff:11.3f}"
+            f"{total_critics:8d} {total_resamples:10d} {total_energy:8.2f} {avg_eff:11.3f}"
         )
 
 

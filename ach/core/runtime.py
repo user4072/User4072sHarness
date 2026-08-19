@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import Any
 
 from ach.core.agent import Agent
+from ach.core.energy import energy_from_outcome
 from ach.core.types import AgentStatus, Decision, DecisionKind, Message, TaskState
 from ach.core.uncertainty import majority_vote, vote_margin
 from ach.memory.memory import MemoryStore
@@ -231,6 +232,9 @@ class Runtime:
         self._pending_ensemble_record: dict[str, Any] | None = None
         self._ensemble_votes: list[str] = []
         self._ensemble_expected = 0
+        # Section 19: the last measured uncertainty, exposed in the outcome
+        # as the unresolved-uncertainty term of the energy objective.
+        self._last_uncertainty: float | None = None
 
     # -- setup ----------------------------------------------------
 
@@ -321,6 +325,7 @@ class Runtime:
         self._broadcasts = 0
         self._escalation_log = []
         self._pending_ensemble_record = None
+        self._last_uncertainty = None
         self._clusters = []
         self._levels = []
         self._compression = 0.0
@@ -459,6 +464,7 @@ class Runtime:
                         # Record the measurement so priority-aware scheduling
                         # can favor uncertain agents when budget is scarce.
                         current.state["uncertainty"] = uncertainty
+                        self._last_uncertainty = uncertainty
                         escalate = self.policy.should_escalate(uncertainty)
                         # A split consensus is weak evidence: self-consistency
                         # cannot tell confident-right from confident-wrong, so
@@ -612,7 +618,7 @@ class Runtime:
         ensemble_spawned: int,
         skill_used: str | None = None,
     ) -> dict[str, Any]:
-        return {
+        outcome = {
             "task_state": task.state,
             "answer": answer,
             "steps": steps,
@@ -643,7 +649,13 @@ class Runtime:
             ],
             "compression": self._compression,
             "levels": self._levels,
+            "uncertainty": self._last_uncertainty
+            if self._last_uncertainty is not None
+            else 0.0,
         }
+        # Section 19: unified energy objective over the run's resource terms.
+        outcome["energy"] = energy_from_outcome(outcome)
+        return outcome
 
     def _apply(self, task: TaskState, agent: Agent, decision) -> None:
         if decision.kind is DecisionKind.STORE_MEMORY and decision.memory:
