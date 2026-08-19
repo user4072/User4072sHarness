@@ -113,6 +113,7 @@ class Runtime:
         *,
         budget: float = 100.0,
         policy: AdaptivePolicy | None = None,
+        priority=None,
         rewire_every: int = 0,
         similarity_threshold: float = 0.3,
         shortcut_probability: float = 0.05,
@@ -121,7 +122,7 @@ class Runtime:
         self.engine = engine
         self.budget_pool = Budget(total=budget)
         self.memory = MemoryStore()
-        self.scheduler = Scheduler()
+        self.scheduler = Scheduler(priority=priority)
         self.graph = AgentGraph()
         self.agents: dict[str, Agent] = {}
         # The router sees the live agent registry so spawned agents are
@@ -241,6 +242,9 @@ class Runtime:
                                 "content": str(uncertainty),
                             }
                         )
+                        # Record the measurement so priority-aware scheduling
+                        # can favor uncertain agents when budget is scarce.
+                        current.state["uncertainty"] = uncertainty
                         if self.policy.should_escalate(uncertainty):
                             if self.policy.escalation == "ensemble":
                                 members = self._spawn_ensemble(current, decision)
@@ -288,6 +292,7 @@ class Runtime:
             "answer": final_answer,
             "steps": steps,
             "budget_spent": self.budget_pool.total - self.budget_pool.remaining,
+            "budget_exhausted": self.budget_pool.exhausted(),
             "total_tokens": sum(a.stats.total_tokens for a in self.agents.values()),
             "num_agents": len(self.agents),
             "critics_spawned": critics_spawned,

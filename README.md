@@ -10,8 +10,8 @@ architecture.
 
 ## Status
 
-Phase 0 (formalization), Phase 1 (static harness), and Phase 2 (multi-agent)
-are implemented:
+Phase 0 (formalization), Phase 1 (static harness), Phase 2 (multi-agent),
+Phase 3 (dynamic topology), and Phase 4 (resource allocation) are implemented:
 
 - `ach/core/` — `TaskState`, `Agent`, `Decision`, `Message`, runtime loop,
   self-consistency uncertainty estimation
@@ -19,9 +19,10 @@ are implemented:
   (fallible, with task-dependent difficulty and calibrated/miscalibrated
   uncertainty regimes), `OllamaEngine` adapter (stdlib-only HTTP client)
 - `ach/memory/` — memory store, lexical retrieval, consolidation
-- `ach/scheduling/` — scheduler and global budget pool
+- `ach/scheduling/` — scheduler with pluggable priority functions, global
+  budget pool, uncertainty-based priority (Section 18)
 - `ach/topology/` — agent graph, router (delivers messages into agent inboxes),
-  similarity
+  similarity, `TopologyManager` (similarity edges, shortcuts, diversity)
 - `ach/skills/` — skill library, discovery, execution
 
 Adaptive mechanisms (spec §59):
@@ -32,6 +33,11 @@ Adaptive mechanisms (spec §59):
   when uncertainty is high (Phase 2).
 - **Harness-measured uncertainty** — when a model ignores the uncertainty
   protocol, the Harness measures it itself via self-consistency sampling.
+- **Dynamic topology** (Phase 3) — similarity edges form and prune from live
+  agent state; random shortcuts explore; critic corrections broadcast to
+  graph neighbors.
+- **Budget-aware scheduling** (Phase 4) — when budget is scarce,
+  high-priority (uncertain) agents act first.
 
 ## Setup
 
@@ -76,6 +82,23 @@ One-shot vs fixed ensemble vs adaptive ensemble vs adaptive critic:
 python -m experiments.v1_multi_agent --engine mock
 ```
 
+### v2 — dynamic topology (Phase 3)
+
+Similarity edges, shortcuts, broadcasts, and diversity under both escalation
+mechanisms:
+
+```sh
+python -m experiments.v2_topology --engine mock
+```
+
+### v3 — budget-aware allocation (Phase 4)
+
+Scarce budget with priority on vs off:
+
+```sh
+python -m experiments.v3_allocation
+```
+
 Against a local Ollama model:
 
 ```sh
@@ -85,7 +108,6 @@ python -m experiments.v1_multi_agent --engine ollama --model llama3.2:3b
 
 ## Roadmap
 
-See Section 49 of the specification. Next phases: dynamic topology (Phase 3),
-resource allocation (Phase 4), spawn/merge (Phase 5), metacognition (Phase 6),
-skill consolidation (Phase 7), coarse-graining (Phase 8), runtime learning
-(Phase 9), model independence (Phase 10).
+See Section 49 of the specification. Next phases: spawn/merge (Phase 5),
+metacognition (Phase 6), skill consolidation (Phase 7), coarse-graining
+(Phase 8), runtime learning (Phase 9), model independence (Phase 10).
