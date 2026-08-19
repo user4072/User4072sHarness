@@ -79,6 +79,8 @@ class Agent:
     memory_view: list[str] = field(default_factory=list)
     stats: StepStats = field(default_factory=StepStats)
     history: list[Decision] = field(default_factory=list)
+    # Extra samples taken for uncertainty measurement (self-consistency).
+    samples: list[Decision] = field(default_factory=list)
 
     # -- Section 45 lifecycle surface ------------------------------
 
@@ -102,6 +104,20 @@ class Agent:
 
     def decide(self) -> Decision:
         return self.history[-1] if self.history else Decision(kind=DecisionKind.NONE)
+
+    def resample(self, budget: float | None = None) -> Decision:
+        """Re-run inference on the same prompt for uncertainty measurement.
+
+        Unlike :meth:`reason`, this does not change lifecycle status and records
+        the decision in ``samples`` rather than ``history``. Cost is still
+        accumulated in ``stats`` so budget accounting stays honest.
+        """
+        prompt = self._build_prompt()
+        result = self.engine.infer(prompt, budget=budget, response_format="json")
+        self.stats = _merge_stats(self.stats, result.stats)
+        decision = parse_decision(result.text)
+        self.samples.append(decision)
+        return decision
 
     def communicate(self, message: Message) -> None:
         self.state.setdefault("last_message", message.to_dict())
@@ -147,9 +163,12 @@ class Agent:
 
     def _build_critic_prompt(self) -> str:
         claim = self.state.get("claim", "")
+        task_goal = self.state.get("task_goal", "")
         return (
             f"You are critic agent {self.id}. Independently verify this claim.\n"
+            f"Original problem: {task_goal}\n"
             f"Claim: {claim}\n"
+            "Solve the original problem yourself, then compare with the claim.\n"
             "Respond with a JSON object: {\"action\": \"ANSWER\", "
             "\"verdict\": \"CORRECT\" or \"INCORRECT\", "
             "\"correction\": \"the correct answer if INCORRECT, else empty\", "

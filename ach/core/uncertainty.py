@@ -1,0 +1,92 @@
+"""Uncertainty estimation that does not trust the model's self-report.
+
+Small local models frequently ignore the structured-output protocol and omit the
+``uncertainty`` field. Rather than let the adaptive policy go blind, the Harness
+can *measure* uncertainty itself by sampling the solver repeatedly and treating
+disagreement among samples as evidence of uncertainty (self-consistency).
+
+This is a runtime-level mechanism: the signal is produced by the Harness, not by
+the model, so it works across backends.
+
+The estimator returns both an uncertainty scalar and the majority-vote
+``consensus`` answer. The consensus is the whole point of self-consistency: it is
+more reliable than any single sample, so the runtime should adopt it when no
+critic is spawned.
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:  # pragma: no cover - typing only
+    from ach.core.agent import Agent
+    from ach.core.types import Decision
+
+
+def _normalize(text: str) -> str:
+    return " ".join(text.strip().lower().split())
+
+
+@dataclass(slots=True)
+class ConsistencyResult:
+    """Outcome of a self-consistency measurement."""
+
+    uncertainty: float
+    # The original (un-normalized) text of the most common answer, or "".
+    consensus: str
+    n_samples: int
+
+
+class SelfConsistencyEstimator:
+    """Estimate uncertainty from agreement across repeated solver samples.
+
+    ``uncertainty = 1 - (count of most common answer) / (number of samples)``.
+
+    All samples agreeing yields 0.0 (confident); a perfectly split vote yields a
+    value approaching 1.0. The ``consensus`` is the original text of the most
+    common answer, so the runtime can adopt a better answer than any single sample.
+    """
+
+    def __init__(self, samples: int = 3):
+        if samples < 2:
+            raise ValueError("self-consistency needs at least 2 samples")
+        self.samples = samples
+
+    def estimate(
+        self,
+        agent: "Agent",
+        first_decision: "Decision",
+        budget: float | None = None,
+        allocate=None,
+    ) -> ConsistencyResult:
+        # normalized answer -> first original text seen with that normalization
+        originals: dict[str, str] = {}
+        normalized: list[str] = []
+
+        def record(content: str) -> None:
+            key = _normalize(content)
+            normalized.append(key)
+            originals.setdefault(key, content.strip())
+
+        record(first_decision.content)
+        for _ in range(self.samples - 1):
+            step_budget = allocate() if allocate is not None else budget
+            if step_budget is not None and step_budget <= 0:
+                break  # budget exhausted; estimate from samples taken so far
+            decision = agent.resample(budget=step_budget)
+            record(decision.content)
+
+        non_empty = [a for a in normalized if a]
+        if not non_empty:
+            return ConsistencyResult(uncertainty=1.0, consensus="", n_samples=len(normalized))
+
+        counts = Counter(non_empty)
+        top_key, most_common = counts.most_common(1)[0]
+        agreement = most_common / len(normalized)
+        return ConsistencyResult(
+            uncertainty=1.0 - agreement,
+            consensus=originals.get(top_key, ""),
+            n_samples=len(normalized),
+        )

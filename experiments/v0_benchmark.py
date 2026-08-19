@@ -6,11 +6,15 @@ Implements the "Minimal Viable Experiment":
     Compare:
         A. One-shot LLM
         B. Fixed pipeline (solver + critic, always)
-        C. Adaptive Harness (critic only when solver uncertainty is high)
+        C. Adaptive Harness (critic only when measured uncertainty is high)
 
 The key metric is Efficiency = TaskQuality / ComputeCost. The experiment tests
 H1/H8: does adaptive organization (spawning a critic only under uncertainty)
 preserve quality at lower cost than a fixed pipeline?
+
+Uncertainty is measured by the Harness, not trusted from the model: when the
+solver does not report uncertainty, self-consistency sampling estimates it from
+agreement across repeated answers.
 
 Run offline with the deterministic mock engine:
 
@@ -30,6 +34,7 @@ from typing import Any
 
 from ach.core.runtime import AdaptivePolicy, Runtime
 from ach.core.task import make_task
+from ach.core.uncertainty import SelfConsistencyEstimator
 from ach.inference.base import InferenceEngine
 from ach.inference.llm import OllamaEngine
 from ach.inference.mock import MockEngine
@@ -42,6 +47,9 @@ TASKS: list[tuple[str, str]] = [
     ("What is 91 - 37? Reply with just the number.", "54"),
     ("What is 15 * 12? Reply with just the number.", "180"),
     ("What is 1000 / 8? Reply with just the number.", "125"),
+    ("What is 46 * 13? Reply with just the number.", "598"),
+    ("What is 237 + 585? Reply with just the number.", "822"),
+    ("What is 704 - 259? Reply with just the number.", "445"),
 ]
 
 
@@ -58,6 +66,7 @@ class RunResult:
     num_agents: int = 0
     critics_spawned: int = 0
     critic_overrides: int = 0
+    resamples: int = 0
     extra: dict[str, Any] = field(default_factory=dict)
 
     @property
@@ -118,18 +127,25 @@ def run_harness(
         num_agents=outcome.get("num_agents", 0),
         critics_spawned=outcome.get("critics_spawned", 0),
         critic_overrides=outcome.get("critic_overrides", 0),
+        resamples=outcome.get("resamples", 0),
         extra={"task_state": outcome.get("task_state")},
     )
 
 
 def build_engine(kind: str, model: str, base_url: str) -> InferenceEngine:
     if kind == "mock":
-        # Solver reports low uncertainty -> the adaptive policy should NOT
-        # spawn critics, demonstrating selective verification.
-        return MockEngine(fixed_cost=1.0, solver_uncertainty=0.2)
+        # solver_uncertainty=None simulates a model that ignores the structured
+        # output protocol, forcing the Harness to measure uncertainty itself.
+        # solver_error_rate makes the solver occasionally wrong so verification
+        # has something to catch.
+        return MockEngine(
+            fixed_cost=1.0,
+            solver_uncertainty=None,
+            solver_error_rate=0.3,
+            seed=42,
+        )
     if kind == "ollama":
-        # Force JSON so the model complies with the decision protocol and
-        # reports uncertainty, which drives the adaptive policy.
+        # Force JSON so the model complies with the decision protocol.
         return OllamaEngine(model=model, base_url=base_url, response_format="json")
     raise ValueError(f"unknown engine kind: {kind}")
 
@@ -147,16 +163,28 @@ def main() -> None:
         default=0.5,
         help="uncertainty threshold for spawning a critic (adaptive policy)",
     )
+    parser.add_argument(
+        "--samples",
+        type=int,
+        default=3,
+        help="self-consistency samples used when the model reports no uncertainty",
+    )
     args = parser.parse_args()
 
     engine = build_engine(args.engine, args.model, args.base_url)
     tasks = TASKS[: args.tasks]
 
-    fixed_policy = AdaptivePolicy(uncertainty_threshold=0.0)   # always verify
-    adaptive_policy = AdaptivePolicy(uncertainty_threshold=args.threshold)
+    estimator = SelfConsistencyEstimator(samples=args.samples)
+    fixed_policy = AdaptivePolicy(always_spawn=True)  # verify every answer
+    adaptive_policy = AdaptivePolicy(
+        uncertainty_threshold=args.threshold, estimator=estimator
+    )
 
-    print(f"Engine: {engine.name}  |  budget/task: {args.budget}  |  threshold: {args.threshold}")
-    print("=" * 100)
+    print(
+        f"Engine: {engine.name}  |  budget/task: {args.budget}  |  "
+        f"threshold: {args.threshold}  |  samples: {args.samples}"
+    )
+    print("=" * 108)
 
     rows: list[RunResult] = []
     for goal, expected in tasks:
@@ -169,15 +197,15 @@ def main() -> None:
             print(
                 f"  {r.name:<12} q={r.quality:.0f} cost={r.cost:7.2f} tokens={r.tokens:6d} "
                 f"steps={r.steps:2d} agents={r.num_agents} critics={r.critics_spawned} "
-                f"overrides={r.critic_overrides} eff={r.efficiency:7.3f}"
+                f"resamples={r.resamples} overrides={r.critic_overrides} eff={r.efficiency:7.3f}"
             )
             print(f"    answer: {r.answer[:110]}")
 
-    print("\n" + "=" * 100)
+    print("\n" + "=" * 108)
     print("Summary")
     header = (
         f"  {'baseline':<12} {'quality':>8} {'cost':>8} {'tokens':>8} "
-        f"{'critics':>8} {'efficiency':>11}"
+        f"{'critics':>8} {'resamples':>10} {'efficiency':>11}"
     )
     print(header)
     for name in ("A: one-shot", "B: fixed", "C: adaptive"):
@@ -186,10 +214,11 @@ def main() -> None:
         total_quality = sum(r.quality for r in subset)
         total_tokens = sum(r.tokens for r in subset)
         total_critics = sum(r.critics_spawned for r in subset)
+        total_resamples = sum(r.resamples for r in subset)
         avg_eff = total_quality / total_cost if total_cost else float("inf")
         print(
             f"  {name:<12} {total_quality:8.2f} {total_cost:8.2f} {total_tokens:8d} "
-            f"{total_critics:8d} {avg_eff:11.3f}"
+            f"{total_critics:8d} {total_resamples:10d} {avg_eff:11.3f}"
         )
 
 

@@ -20,31 +20,62 @@ from ach.topology.graph import AgentGraph
 class AdaptivePolicy:
     """The first adaptive mechanism (Section 59).
 
-    Rule: if a solver's reported uncertainty is high, spawn an independent
-    critic agent to verify the claim. The critic's verdict can override the
-    solver's answer.
+    Rule: if a solver's uncertainty is high, spawn an independent critic agent to
+    verify the claim. The critic's verdict can override the solver's answer.
+
+    Uncertainty comes from the model's self-report when available, otherwise it
+    is measured by the Harness itself via an optional estimator (e.g.
+    self-consistency). This keeps the mechanism working with models that ignore
+    the structured-output protocol.
+
+    Set ``always_spawn=True`` to verify every answer regardless of uncertainty
+    (the fixed-pipeline baseline).
     """
 
-    def __init__(self, uncertainty_threshold: float = 0.5, enabled: bool = True):
+    def __init__(
+        self,
+        uncertainty_threshold: float = 0.5,
+        enabled: bool = True,
+        estimator=None,
+        always_spawn: bool = False,
+    ):
         self.uncertainty_threshold = uncertainty_threshold
         self.enabled = enabled
+        self.estimator = estimator
+        self.always_spawn = always_spawn
 
-    def should_spawn_critic(self, decision: Decision) -> bool:
+    def measure_uncertainty(
+        self, agent: Agent, decision: Decision, allocate=None
+    ) -> tuple[float | None, str | None]:
+        """Return ``(uncertainty, consensus)``.
+
+        ``consensus`` is the majority-vote answer when an estimator was used,
+        otherwise None. Either value may be None when unknown.
+        """
+        if decision.uncertainty is not None:
+            return float(decision.uncertainty), None
+        if self.estimator is not None:
+            result = self.estimator.estimate(agent, decision, allocate=allocate)
+            return result.uncertainty, result.consensus
+        return None, None
+
+    def should_spawn_critic(self, uncertainty: float | None) -> bool:
         if not self.enabled:
             return False
-        if decision.kind is not DecisionKind.ANSWER:
-            return False
-        uncertainty = decision.uncertainty
+        if self.always_spawn:
+            return True
         if uncertainty is None:
             return False
         return uncertainty >= self.uncertainty_threshold
 
-    def critic_spec(self, agent: Agent, decision: Decision) -> dict[str, Any]:
+    def critic_spec(self, agent: Agent, decision: Decision, task_goal: str = "") -> dict[str, Any]:
         return {
             "goal": f"Verify claim: {decision.content[:200]}",
             "role": "critic",
             "suffix": "critic",
             "claim": decision.content,
+            # The critic needs the original problem to verify independently.
+            "task_goal": task_goal or agent.goal,
         }
 
 
@@ -118,19 +149,42 @@ class Runtime:
                         task.mark_complete()
                         break
 
-                    if self.policy is not None and self.policy.should_spawn_critic(decision):
-                        critic = self._spawn_critic(current, decision)
-                        critics_spawned += 1
+                    if self.policy is not None:
+                        uncertainty, consensus = self.policy.measure_uncertainty(
+                            current,
+                            decision,
+                            allocate=lambda: self.budget_pool.spend(
+                                self.scheduler.allocate(current)
+                            ),
+                        )
                         self.trace.append(
                             {
-                                "event": "spawn_critic",
-                                "agent": critic.id,
-                                "content": decision.content[:200],
+                                "event": "uncertainty",
+                                "agent": current.id,
+                                "content": str(uncertainty),
                             }
                         )
-                        # Solver parks until the critic rules.
-                        current.status = AgentStatus.WAITING
-                        continue
+                        if self.policy.should_spawn_critic(uncertainty):
+                            critic = self._spawn_critic(current, decision, task.goal)
+                            critics_spawned += 1
+                            self.trace.append(
+                                {
+                                    "event": "spawn_critic",
+                                    "agent": critic.id,
+                                    "content": decision.content[:200],
+                                }
+                            )
+                            # Solver parks until the critic rules.
+                            current.status = AgentStatus.WAITING
+                            continue
+
+                        # No critic: adopt the majority vote when one exists.
+                        if consensus:
+                            decision = Decision(
+                                kind=DecisionKind.ANSWER,
+                                content=consensus,
+                                uncertainty=uncertainty,
+                            )
 
                     answer = decision.content
                     task.mark_complete()
@@ -150,6 +204,7 @@ class Runtime:
             "num_agents": len(self.agents),
             "critics_spawned": critics_spawned,
             "critic_overrides": critic_overrides,
+            "resamples": sum(len(a.samples) for a in self.agents.values()),
         }
 
     def _apply(self, task: TaskState, agent: Agent, decision) -> None:
@@ -162,8 +217,8 @@ class Runtime:
         elif decision.kind is DecisionKind.TERMINATE:
             agent.terminate()
 
-    def _spawn_critic(self, solver: Agent, decision: Decision) -> Agent:
-        spec = self.policy.critic_spec(solver, decision)
+    def _spawn_critic(self, solver: Agent, decision: Decision, task_goal: str = "") -> Agent:
+        spec = self.policy.critic_spec(solver, decision, task_goal)
         critic = Agent(
             id=f"{solver.id}.critic",
             goal=spec["goal"],
@@ -171,6 +226,7 @@ class Runtime:
             role="critic",
         )
         critic.state["claim"] = spec["claim"]
+        critic.state["task_goal"] = spec["task_goal"]
         critic.state["solver"] = solver.id
         self.add_agent(critic)
         self.graph.connect(solver.id, critic.id)

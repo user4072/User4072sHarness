@@ -6,8 +6,13 @@ the prompt itself, so the rest of the Harness can be exercised without a model.
 It can simulate the adaptive-verification experiment deterministically:
 
 - ``solver_uncertainty`` controls the uncertainty reported by solver responses,
-  which drives the "spawn a critic when uncertain" policy.
-- ``critic_verdict`` / ``critic_correction`` control what critic responses say.
+  which drives the "spawn a critic when uncertain" policy. When set to None the
+  field is omitted entirely, simulating a model that ignores the structured
+  output protocol; the Harness must then measure uncertainty itself.
+- ``solver_error_rate`` makes the solver occasionally return wrong arithmetic
+  answers, simulating a fallible model.
+- ``critic_verdict`` / ``critic_correction`` force critic responses; when left
+  as None the critic auto-computes the arithmetic and compares it to the claim.
 - Simple binary arithmetic in the prompt is actually solved, giving the offline
   benchmark a real quality signal.
 """
@@ -16,6 +21,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import random
 import re
 import time
 
@@ -36,13 +42,19 @@ class MockEngine(InferenceEngine):
         token_cost: float = 0.0,
         fixed_cost: float = 1.0,
         *,
-        solver_uncertainty: float = 0.0,
-        critic_verdict: str = "CORRECT",
-        critic_correction: str = "",
+        solver_uncertainty: float | None = 0.0,
+        solver_error_rate: float = 0.0,
+        critic_verdict: str | None = None,
+        critic_correction: str | None = None,
+        seed: int = 0,
     ):
         self.token_cost = token_cost
         self.fixed_cost = fixed_cost
         self.solver_uncertainty = solver_uncertainty
+        self.solver_error_rate = solver_error_rate
+        self._rng = random.Random(seed)
+        # None means "auto-compute": the critic solves the arithmetic in the
+        # prompt and compares it with the claim. Explicit values force a verdict.
         self.critic_verdict = critic_verdict
         self.critic_correction = critic_correction
 
@@ -68,11 +80,12 @@ class MockEngine(InferenceEngine):
 
     def _respond(self, prompt: str) -> str:
         if _CRITIC_MARKER in prompt:
+            verdict, correction = self._critic_response(prompt)
             return json.dumps(
                 {
                     "action": "ANSWER",
-                    "verdict": self.critic_verdict,
-                    "correction": self.critic_correction,
+                    "verdict": verdict,
+                    "correction": correction,
                     "confidence": 0.9,
                 },
                 ensure_ascii=False,
@@ -80,25 +93,46 @@ class MockEngine(InferenceEngine):
 
         arithmetic = self._try_arithmetic(prompt)
         if arithmetic is not None:
+            arithmetic = self._maybe_corrupt(arithmetic)
             return json.dumps(
-                {
-                    "action": "ANSWER",
-                    "content": arithmetic,
-                    "uncertainty": self.solver_uncertainty,
-                },
+                self._with_uncertainty({"action": "ANSWER", "content": arithmetic}),
                 ensure_ascii=False,
             )
 
         digest = hashlib.sha1(prompt.encode("utf-8")).hexdigest()[:8]
         return json.dumps(
-            {
-                "action": "ANSWER",
-                "content": f"mock answer for prompt digest {digest} "
-                f"(prompt tokens ~{len(prompt.split())})",
-                "uncertainty": self.solver_uncertainty,
-            },
+            self._with_uncertainty(
+                {
+                    "action": "ANSWER",
+                    "content": f"mock answer for prompt digest {digest} "
+                    f"(prompt tokens ~{len(prompt.split())})",
+                }
+            ),
             ensure_ascii=False,
         )
+
+    def _with_uncertainty(self, payload: dict) -> dict:
+        if self.solver_uncertainty is not None:
+            payload["uncertainty"] = self.solver_uncertainty
+        return payload
+
+    def _maybe_corrupt(self, answer: str) -> str:
+        """With probability ``solver_error_rate``, return a wrong answer.
+
+        Simulates a fallible model so that uncertainty estimation and critic
+        verification have something real to catch.
+        """
+        if self.solver_error_rate <= 0.0 or self._rng.random() >= self.solver_error_rate:
+            return answer
+        try:
+            value = float(answer)
+        except ValueError:
+            return answer
+        offset = self._rng.choice([-2, -1, 1, 2, 10, -10])
+        wrong = value + offset
+        if wrong.is_integer():
+            return str(int(wrong))
+        return str(wrong)
 
     @staticmethod
     def _try_arithmetic(prompt: str) -> str | None:
@@ -127,3 +161,47 @@ class MockEngine(InferenceEngine):
         if isinstance(result, float) and result.is_integer():
             return str(int(result))
         return str(result)
+
+    def _critic_response(self, prompt: str) -> tuple[str, str]:
+        """Return (verdict, correction) for a critic prompt.
+
+        If an explicit verdict was configured, use it. Otherwise solve the
+        arithmetic in the prompt and compare with the claim.
+        """
+        if self.critic_verdict is not None:
+            return self.critic_verdict, (self.critic_correction or "")
+
+        truth = self._try_arithmetic(prompt)
+        claim = self._extract_claim(prompt)
+        if truth is None or claim is None:
+            # Cannot verify; default to accepting the claim.
+            return "CORRECT", ""
+        if self._answers_match(truth, claim):
+            return "CORRECT", ""
+        return "INCORRECT", truth
+
+    @staticmethod
+    def _extract_claim(prompt: str) -> str | None:
+        for line in prompt.splitlines():
+            if line.startswith("Claim:"):
+                return line[len("Claim:"):].strip()
+        return None
+
+    @staticmethod
+    def _answers_match(truth: str, claim: str) -> bool:
+        """Compare a computed answer with a claimed answer numerically."""
+
+        def _num(s: str):
+            tokens = re.findall(r"-?\d+(?:\.\d+)?", s)
+            if not tokens:
+                return None
+            try:
+                return float(tokens[-1])
+            except ValueError:
+                return None
+
+        t = _num(truth)
+        c = _num(claim)
+        if t is None or c is None:
+            return truth.strip() == claim.strip()
+        return abs(t - c) < 1e-9
