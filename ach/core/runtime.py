@@ -114,6 +114,7 @@ class Runtime:
         budget: float = 100.0,
         policy: AdaptivePolicy | None = None,
         priority=None,
+        decomposer=None,
         rewire_every: int = 0,
         similarity_threshold: float = 0.3,
         shortcut_probability: float = 0.05,
@@ -130,6 +131,10 @@ class Runtime:
         self.router = Router(self.graph, self.agents)
         self.trace: list[dict[str, Any]] = []
         self.policy = policy
+        # Phase 5: optional task decomposition (Section 21).
+        self.decomposer = decomposer
+        self._decomposition = None
+        self._subtask_answers: dict[str, str] = {}
         # Phase 3: dynamic topology. rewire_every > 0 enables periodic
         # similarity/shortcut rewiring of the agent graph.
         self.rewire_every = rewire_every
@@ -159,6 +164,10 @@ class Runtime:
         """Run the loop until the task completes, a limit is hit, or budget is gone."""
         self._ensemble_votes = []
         self._ensemble_expected = 0
+        self._decomposition = (
+            self.decomposer.decompose(task.goal) if self.decomposer is not None else None
+        )
+        self._subtask_answers = {}
         agent = self.add_agent(Agent(id="agent-0", goal=task.goal, engine=self.engine))
         # The primary solver steps before any pre-registered agents. Reinsert
         # in place so the router's reference to this dict stays valid.
@@ -166,6 +175,26 @@ class Runtime:
             if key != agent.id:
                 self.agents[key] = self.agents.pop(key)
         self.trace.append({"event": "spawn", "agent": agent.id})
+
+        if self._decomposition is not None:
+            # The orchestrator oversees; subtask agents solve the pieces.
+            agent.status = AgentStatus.WAITING
+            for index, subgoal in enumerate(self._decomposition.subgoals, start=1):
+                subtask = Agent(
+                    id=f"agent-0.s{index}",
+                    goal=subgoal,
+                    engine=self.engine,
+                    role="subtask",
+                )
+                self.add_agent(subtask)
+                self.graph.connect(agent.id, subtask.id)
+            self.trace.append(
+                {
+                    "event": "decompose",
+                    "agent": agent.id,
+                    "content": f"{len(self._decomposition.subgoals)} subtasks",
+                }
+            )
 
         steps = 0
         answer = None
@@ -209,6 +238,31 @@ class Runtime:
                             answer = final
                         if overridden:
                             critic_overrides += 1
+                        task.mark_complete()
+                        break
+
+                    if current.role == "subtask":
+                        self._subtask_answers[current.id] = decision.content
+                        self.trace.append(
+                            {
+                                "event": "subtask_result",
+                                "agent": current.id,
+                                "content": decision.content[:200],
+                            }
+                        )
+                        if len(self._subtask_answers) >= len(self._decomposition.subgoals):
+                            composer = self._spawn_composer()
+                            self.trace.append(
+                                {
+                                    "event": "compose",
+                                    "agent": composer.id,
+                                    "content": composer.goal[:200],
+                                }
+                            )
+                        continue
+
+                    if current.role == "composer":
+                        answer = decision.content
                         task.mark_complete()
                         break
 
@@ -298,6 +352,8 @@ class Runtime:
             "critics_spawned": critics_spawned,
             "critic_overrides": critic_overrides,
             "ensemble_spawned": ensemble_spawned,
+            "decomposed": self._decomposition is not None,
+            "subtasks": len(self._subtask_answers),
             "resamples": sum(len(a.samples) for a in self.agents.values()),
             "rewires": self._rewires,
             "broadcasts": self._broadcasts,
@@ -355,6 +411,28 @@ class Runtime:
             self.graph.connect(solver.id, member.id)
             members.append(member)
         return members
+
+    def _spawn_composer(self) -> Agent:
+        """Compose subtask results into one higher-level agent (Section 21).
+
+        The composer's goal embeds the partial answers; its state records the
+        merge (``merged_from``), so the hierarchy is visible in the trace.
+        """
+        count = len(self._decomposition.subgoals)
+        results = [
+            self._subtask_answers[f"agent-0.s{index}"] for index in range(1, count + 1)
+        ]
+        composer = Agent(
+            id="agent-0.composer",
+            goal=self._decomposition.combine.format(*results),
+            engine=self.engine,
+            role="composer",
+        )
+        self.add_agent(composer)
+        for index in range(1, count + 1):
+            composer.merge(self.agents[f"agent-0.s{index}"])
+        self.graph.connect("agent-0", composer.id)
+        return composer
 
     def _collect_ensemble_vote(self, member: Agent, decision: Decision) -> bool:
         """Record an ensemble member's answer; return True when voting is done."""
