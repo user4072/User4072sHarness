@@ -1,0 +1,139 @@
+"""Virtual agent (Section 6).
+
+An agent is defined by state, not by a prompt. Multiple agents share one
+inference engine; what distinguishes them is goal, state, memory view, budget,
+and lifecycle stage.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from typing import Any
+
+from ach.core.types import (
+    AgentStatus,
+    Decision,
+    DecisionKind,
+    Message,
+    StepStats,
+)
+from ach.inference.base import InferenceEngine
+
+
+def parse_decision(raw: str) -> Decision:
+    """Parse model output into a structured Decision.
+
+    Accepts either a JSON object with an ``action`` field or plain text (which is
+    treated as a final ANSWER). Never raises: malformed output degrades gracefully
+    to CONTINUE with the raw text in the reasoning trace.
+    """
+    text = raw.strip()
+    if text.startswith("{") and text.endswith("}"):
+        try:
+            data = json.loads(text)
+        except json.JSONDecodeError:
+            return Decision(kind=DecisionKind.CONTINUE, reasoning_trace=[text])
+        action = str(data.get("action", "ANSWER")).upper()
+        try:
+            kind = DecisionKind(action)
+        except ValueError:
+            kind = DecisionKind.CONTINUE
+        content = data.get("content", "")
+        if not isinstance(content, str):
+            content = json.dumps(content, ensure_ascii=False)
+        return Decision(
+            kind=kind,
+            content=content,
+            confidence=data.get("confidence"),
+            uncertainty=data.get("uncertainty"),
+        )
+
+    if text:
+        return Decision(kind=DecisionKind.ANSWER, content=text)
+    return Decision(kind=DecisionKind.CONTINUE)
+
+
+@dataclass(slots=True)
+class Agent:
+    id: str
+    goal: str
+    engine: InferenceEngine
+    status: AgentStatus = AgentStatus.ACTIVE
+    budget: float = 1.0
+    state: dict[str, Any] = field(default_factory=dict)
+    memory_view: list[str] = field(default_factory=list)
+    stats: StepStats = field(default_factory=StepStats)
+    history: list[Decision] = field(default_factory=list)
+
+    # -- Section 45 lifecycle surface ------------------------------
+
+    def observe(self, task, environment):
+        self.state["task_id"] = task.id
+        self.state["goal"] = task.goal
+        self.state["environment"] = environment
+
+    def retrieve(self, query):
+        self.memory_view.append(str(query))
+
+    def reason(self, budget: float | None = None) -> Decision:
+        prompt = self._build_prompt()
+        result = self.engine.infer(prompt, budget=budget)
+        self.stats = _merge_stats(self.stats, result.stats)
+        decision = parse_decision(result.text)
+        self.history.append(decision)
+        if decision.kind is DecisionKind.ANSWER and self.status is AgentStatus.ACTIVE:
+            self.status = AgentStatus.TERMINATED
+        return decision
+
+    def decide(self) -> Decision:
+        return self.history[-1] if self.history else Decision(kind=DecisionKind.NONE)
+
+    def communicate(self, message: Message) -> None:
+        self.state.setdefault("last_message", message.to_dict())
+
+    def request_resource(self, amount: float) -> None:
+        self.state["requested_budget"] = amount
+
+    def spawn(self, specification) -> "Agent":
+        child_goal = specification.get("goal", self.goal)
+        child = Agent(
+            id=f"{self.id}.{specification.get('suffix', 'c')}",
+            goal=child_goal,
+            engine=self.engine,
+        )
+        self.state.setdefault("children", []).append(child.id)
+        return child
+
+    def merge(self, other: "Agent"):
+        self.state.setdefault("merged_from", []).append(other.id)
+
+    def consolidate(self):
+        self.state["consolidated"] = True
+
+    def terminate(self) -> None:
+        self.status = AgentStatus.TERMINATED
+
+    # -- internals -------------------------------------------------
+
+    def _build_prompt(self) -> str:
+        prompt = (
+            f"You are agent {self.id}.\n"
+            f"Goal: {self.goal}\n"
+            f"Context: {json.dumps(self.state, ensure_ascii=False)}\n"
+            f"Memory view: {json.dumps(self.memory_view, ensure_ascii=False)}\n"
+            "Respond with a JSON object: {\"action\": \"ANSWER\", \"content\": \"...\"}.\n"
+            "Allowed actions: ANSWER, CONTINUE, SPAWN, MESSAGE, REQUEST_HELP, "
+            "REFLECT, TERMINATE, STORE_MEMORY, RETRIEVE."
+        )
+        return prompt
+
+
+def _merge_stats(a: StepStats, b: StepStats) -> StepStats:
+    return StepStats(
+        prompt_tokens=a.prompt_tokens + b.prompt_tokens,
+        completion_tokens=a.completion_tokens + b.completion_tokens,
+        total_tokens=a.total_tokens + b.total_tokens,
+        latency_ms=a.latency_ms + b.latency_ms,
+        cost=a.cost + b.cost,
+    )
