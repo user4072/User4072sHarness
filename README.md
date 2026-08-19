@@ -48,11 +48,15 @@ Adaptive mechanisms (spec §59):
   critic before adoption.
 - **Dynamic topology** — similarity edges form and prune from live agent
   state; random shortcuts explore; critic corrections broadcast to graph
-  neighbors. Communication is priced (Section 29): each broadcast spends
+  neighbors. Rewiring is incremental: a pair is re-evaluated only when an
+  endpoint's goal or latest decision changed, so steady-state cost is
+  O(n + E) instead of O(n^2). Communication is priced (Section 29): each broadcast spends
   `communication_cost` budget and accrues information value
   (`expected improvement - cost`), both reported in the outcome.
 - **Budget-aware scheduling** — when budget is scarce, high-priority
-  (uncertain) agents act first.
+  (uncertain) agents act first. Agents may carry a persistent `budget`
+  attribute or a one-shot `state["requested_budget"]` (consumed on use)
+  that the scheduler honors over the default allocation.
 - **Decomposition & composition** — compound tasks split into subtask agents
   and merge into a higher-level composer (Section 21). Two decomposers:
   `ArithmeticDecomposer` (free, rule-based) and `ModelDecomposer` (the

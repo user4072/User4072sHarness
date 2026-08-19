@@ -28,7 +28,14 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 
 
 class TopologyManager:
-    """Rewires an :class:`AgentGraph` from live agent state."""
+    """Rewires an :class:`AgentGraph` from live agent state.
+
+    Rewiring is incremental: a pair is re-evaluated only when at least one
+    endpoint's description (goal plus latest decision) changed since the
+    last rewire. A quiet population therefore costs O(n + E) per rewire
+    instead of O(n^2); the full pairwise cost is paid only when many
+    agents change at once (e.g. the first rewire).
+    """
 
     def __init__(
         self,
@@ -45,6 +52,9 @@ class TopologyManager:
         # structural ones (e.g. solver->critic).
         self.similarity_edges: set[frozenset[str]] = set()
         self.shortcut_edges: set[frozenset[str]] = set()
+        # Description of each agent at the last rewire; pairs whose endpoints
+        # both match their cached descriptions keep their previous verdict.
+        self._descriptions: dict[str, str] = {}
 
     @staticmethod
     def agent_description(agent: "Agent") -> str:
@@ -63,17 +73,26 @@ class TopologyManager:
         """
         changes: list[tuple[str, str, str]] = []
         ids = sorted(agents)
+        descriptions = {
+            agent_id: self.agent_description(agents[agent_id]) for agent_id in ids
+        }
+        changed = {
+            agent_id
+            for agent_id in ids
+            if self._descriptions.get(agent_id) != descriptions[agent_id]
+        }
 
         for i, first in enumerate(ids):
             for second in ids[i + 1 :]:
+                # Incremental: a pair whose endpoints are both unchanged
+                # keeps its previous verdict.
+                if first not in changed and second not in changed:
+                    continue
                 pair = frozenset((first, second))
-                score = similarity(
-                    self.agent_description(agents[first]),
-                    self.agent_description(agents[second]),
-                )
+                score = similarity(descriptions[first], descriptions[second])
                 connected = second in self.graph.neighbors(first)
                 if score >= self.similarity_threshold:
-                    if not connected:
+                    if not connected and pair not in self.similarity_edges:
                         self.graph.connect(first, second)
                         self.similarity_edges.add(pair)
                         changes.append(("similarity", first, second))
@@ -83,6 +102,14 @@ class TopologyManager:
                     self.similarity_edges.discard(pair)
                     changes.append(("prune", first, second))
 
+        # Drop similarity edges whose endpoints left the population.
+        for pair in list(self.similarity_edges):
+            first, second = sorted(pair)
+            if first not in agents or second not in agents:
+                self.graph.disconnect(first, second)
+                self.similarity_edges.discard(pair)
+                changes.append(("prune", first, second))
+
         if len(ids) >= 2 and self._rng.random() < self.shortcut_probability:
             first, second = self._rng.sample(ids, 2)
             if second not in self.graph.neighbors(first):
@@ -90,6 +117,7 @@ class TopologyManager:
                 self.shortcut_edges.add(frozenset((first, second)))
                 changes.append(("shortcut", first, second))
 
+        self._descriptions = descriptions
         return changes
 
     def diversity(self, agents: dict[str, Any]) -> float:

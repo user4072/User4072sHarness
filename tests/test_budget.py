@@ -10,8 +10,11 @@ from ach.scheduling.scheduler import Scheduler
 
 
 class _FakeAgent:
-    def __init__(self, status):
+    def __init__(self, status, budget=None):
         self.status = status
+        if budget is not None:
+            self.budget = budget
+        self.state: dict = {}
 
 
 def test_budget_spend():
@@ -55,3 +58,25 @@ def test_scheduler_selects_active_only():
 def test_scheduler_allocate_default():
     scheduler = Scheduler(default_budget=2.5)
     assert scheduler.allocate(_FakeAgent(AgentStatus.ACTIVE)) == 2.5
+
+
+def test_scheduler_allocate_honors_agent_budget():
+    scheduler = Scheduler(default_budget=1.0)
+    agent = _FakeAgent(AgentStatus.ACTIVE, budget=3.0)
+    assert scheduler.allocate(agent) == 3.0
+
+
+def test_scheduler_allocate_honors_one_shot_request():
+    scheduler = Scheduler(default_budget=1.0)
+    agent = _FakeAgent(AgentStatus.ACTIVE, budget=3.0)
+    agent.state["requested_budget"] = 7.0
+    # The request wins over the standing budget...
+    assert scheduler.allocate(agent) == 7.0
+    # ...and is consumed: the next allocation falls back.
+    assert "requested_budget" not in agent.state
+    assert scheduler.allocate(agent) == 3.0
+
+
+def test_scheduler_allocate_ignores_non_positive_budget():
+    scheduler = Scheduler(default_budget=2.0)
+    assert scheduler.allocate(_FakeAgent(AgentStatus.ACTIVE, budget=0.0)) == 2.0

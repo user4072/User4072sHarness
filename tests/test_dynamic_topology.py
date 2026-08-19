@@ -139,3 +139,76 @@ def test_runtime_topology_disabled_by_default():
 
     assert outcome["rewires"] == 0
     assert runtime.topology is None
+
+
+def test_rewire_is_incremental_for_unchanged_agents(monkeypatch):
+    import ach.topology.manager as manager_module
+
+    calls = {"n": 0}
+    real = manager_module.similarity
+
+    def counting(a, b):
+        calls["n"] += 1
+        return real(a, b)
+
+    monkeypatch.setattr(manager_module, "similarity", counting)
+
+    graph = AgentGraph()
+    manager = TopologyManager(graph, similarity_threshold=0.3, shortcut_probability=0.0)
+    agents = {
+        "a": _agent("a", "alpha one"),
+        "b": _agent("b", "beta two"),
+        "c": _agent("c", "gamma three"),
+    }
+    for agent in agents.values():
+        graph.add_node(agent.id)
+
+    manager.rewire(agents)  # first pass evaluates all 3 pairs
+    assert calls["n"] == 3
+    manager.rewire(agents)  # nothing changed: no pair re-evaluated
+    assert calls["n"] == 3
+
+    # One agent changes: only its 2 pairs are re-evaluated.
+    agents["a"].history.append(parse_decision('{"action":"ANSWER","content":"delta"}'))
+    manager.rewire(agents)
+    assert calls["n"] == 5
+
+
+def test_rewire_reevaluates_pairs_when_agents_converge():
+    graph = AgentGraph()
+    manager = TopologyManager(graph, similarity_threshold=0.3, shortcut_probability=0.0)
+    agents = {
+        "a": _agent("a", "alpha one"),
+        "b": _agent("b", "beta two"),
+    }
+    for agent in agents.values():
+        graph.add_node(agent.id)
+    assert manager.rewire(agents) == []
+
+    # Both agents converge on the same answer: the pair is re-evaluated and
+    # the similarity edge forms even though both agents are "old".
+    for agent in agents.values():
+        agent.history.append(parse_decision('{"action":"ANSWER","content":"the answer is 42"}'))
+    changes = manager.rewire(agents)
+
+    assert ("similarity", "a", "b") in changes
+    assert graph.neighbors("a") == {"b"}
+
+
+def test_rewire_prunes_edge_when_agent_leaves():
+    graph = AgentGraph()
+    manager = TopologyManager(graph, similarity_threshold=0.3, shortcut_probability=0.0)
+    agents = {
+        "a": _agent("a", "shared goal words"),
+        "b": _agent("b", "shared goal words"),
+    }
+    for agent in agents.values():
+        graph.add_node(agent.id)
+    manager.rewire(agents)
+    assert graph.neighbors("a") == {"b"}
+
+    changes = manager.rewire({"a": agents["a"]})
+
+    assert ("prune", "a", "b") in changes
+    assert frozenset(("a", "b")) not in manager.similarity_edges
+    assert graph.neighbors("a") == set()

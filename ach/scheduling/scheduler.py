@@ -32,5 +32,19 @@ class Scheduler:
         return sorted(active, key=self.priority, reverse=True)
 
     def allocate(self, agent) -> float:
-        """Return the budget for the agent's next reasoning step."""
+        """Return the budget for the agent's next reasoning step.
+
+        Honors per-agent requests (Section 18): a one-shot request made via
+        ``Agent.request_resource`` wins and is consumed, then the agent's
+        standing ``budget``; agents with neither fall back to
+        ``default_budget``.
+        """
+        state = getattr(agent, "state", None)
+        if isinstance(state, dict):
+            requested = state.pop("requested_budget", None)
+            if isinstance(requested, (int, float)) and requested > 0:
+                return float(requested)
+        budget = getattr(agent, "budget", None)
+        if isinstance(budget, (int, float)) and budget > 0:
+            return float(budget)
         return self.default_budget
