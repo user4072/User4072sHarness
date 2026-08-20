@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -15,12 +16,22 @@ class FakeCompletions(BaseHTTPRequestHandler):
     """Records the last request and answers a canned chat completion."""
 
     requests: list[dict] = []
+    flaky_remaining: int = 0
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         FakeCompletions.requests.append(
             {"path": self.path, "headers": dict(self.headers), "body": body}
         )
+        if "flaky" in self.path and FakeCompletions.flaky_remaining > 0:
+            FakeCompletions.flaky_remaining -= 1
+            payload = b'{"error": "rate limited"}'
+            self.send_response(429)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+            return
         if "bogus" in self.path:
             payload = b'{"error": "boom"}'
             self.send_response(500)
@@ -47,6 +58,7 @@ class FakeCompletions(BaseHTTPRequestHandler):
 @pytest.fixture()
 def server():
     FakeCompletions.requests = []
+    FakeCompletions.flaky_remaining = 0
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), FakeCompletions)
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)
     thread.start()
@@ -99,8 +111,52 @@ def test_missing_api_key_rejected(monkeypatch):
 
 
 def test_http_error_is_wrapped(server):
-    engine = OpenAICompatEngine("gpt-4o-mini", base_url=server, api_key="sk-test")
+    engine = OpenAICompatEngine(
+        "gpt-4o-mini", base_url=server, api_key="sk-test", max_retries=0
+    )
     # The fake endpoint answers 500 on paths containing "bogus".
     engine.base_url = server + "/bogus"
     with pytest.raises(RuntimeError, match="HTTP 500"):
         engine.infer("prompt")
+
+
+def test_retries_on_rate_limit(server):
+    FakeCompletions.flaky_remaining = 1
+    engine = OpenAICompatEngine(
+        "gpt-4o-mini",
+        base_url=server,
+        api_key="sk-test",
+        retry_base_delay=0.01,
+    )
+    engine.base_url = server + "/flaky"
+    result = engine.infer("prompt")
+
+    assert "42" in result.text
+    flaky_hits = [r for r in FakeCompletions.requests if "flaky" in r["path"]]
+    assert len(flaky_hits) == 2
+
+
+def test_rate_limit_exhausts_retries(server):
+    FakeCompletions.flaky_remaining = 10
+    engine = OpenAICompatEngine(
+        "gpt-4o-mini",
+        base_url=server,
+        api_key="sk-test",
+        max_retries=2,
+        retry_base_delay=0.01,
+    )
+    engine.base_url = server + "/flaky"
+    with pytest.raises(RuntimeError, match="HTTP 429"):
+        engine.infer("prompt")
+    flaky_hits = [r for r in FakeCompletions.requests if "flaky" in r["path"]]
+    assert len(flaky_hits) == 3
+
+
+def test_pacing_spaces_requests(server):
+    engine = OpenAICompatEngine(
+        "gpt-4o-mini", base_url=server, api_key="sk-test", min_interval=0.3
+    )
+    start = time.monotonic()
+    engine.infer("prompt")
+    engine.infer("prompt")
+    assert time.monotonic() - start >= 0.28

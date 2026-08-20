@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import time
 import urllib.error
 import urllib.request
@@ -23,6 +24,9 @@ from typing import Any
 
 from ach.core.types import StepStats
 from ach.inference.base import InferenceEngine, InferenceResult
+
+#: HTTP status codes that are worth retrying (rate limits, transient faults).
+RETRYABLE_STATUS = frozenset({429, 500, 502, 503, 504})
 
 
 class OpenAICompatEngine(InferenceEngine):
@@ -43,6 +47,9 @@ class OpenAICompatEngine(InferenceEngine):
         token_cost: float = 0.0,
         fixed_cost: float = 1.0,
         response_format: str | None = None,
+        max_retries: int = 5,
+        retry_base_delay: float = 2.0,
+        min_interval: float = 0.0,
         **body: Any,
     ):
         key = api_key if api_key is not None else os.environ.get(env_var, "")
@@ -61,6 +68,13 @@ class OpenAICompatEngine(InferenceEngine):
         self.fixed_cost = fixed_cost
         # "json" requests strict JSON output on providers that support it.
         self.response_format = response_format
+        # Rate-limit handling: retry 429/5xx with exponential backoff, and
+        # optionally pace requests (min seconds between them) so a known
+        # request-per-minute quota is never exceeded in the first place.
+        self.max_retries = max_retries
+        self.retry_base_delay = retry_base_delay
+        self.min_interval = min_interval
+        self._last_request_at = 0.0
         self.extra_body = body
 
     def infer(
@@ -91,19 +105,30 @@ class OpenAICompatEngine(InferenceEngine):
         )
 
         started = time.perf_counter()
-        try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as resp:
-                body = resp.read().decode("utf-8")
-        except urllib.error.HTTPError as exc:
-            detail = exc.read().decode("utf-8", errors="replace")[:300]
-            raise RuntimeError(
-                f"OpenAI-compatible request failed for model {self.model!r}: "
-                f"HTTP {exc.code}: {detail}"
-            ) from exc
-        except urllib.error.URLError as exc:
-            raise RuntimeError(
-                f"OpenAI-compatible request failed for model {self.model!r}: {exc}"
-            ) from exc
+        body = ""
+        for attempt in range(self.max_retries + 1):
+            self._pace()
+            started = time.perf_counter()
+            try:
+                with urllib.request.urlopen(request, timeout=self.timeout) as resp:
+                    body = resp.read().decode("utf-8")
+                break
+            except urllib.error.HTTPError as exc:
+                detail = exc.read().decode("utf-8", errors="replace")[:300]
+                if exc.code in RETRYABLE_STATUS and attempt < self.max_retries:
+                    time.sleep(self._retry_delay(exc.headers, attempt))
+                    continue
+                raise RuntimeError(
+                    f"OpenAI-compatible request failed for model {self.model!r}: "
+                    f"HTTP {exc.code}: {detail}"
+                ) from exc
+            except urllib.error.URLError as exc:
+                if attempt < self.max_retries:
+                    time.sleep(self._retry_delay(None, attempt))
+                    continue
+                raise RuntimeError(
+                    f"OpenAI-compatible request failed for model {self.model!r}: {exc}"
+                ) from exc
         latency_ms = (time.perf_counter() - started) * 1000.0
 
         data = json.loads(body)
@@ -126,3 +151,25 @@ class OpenAICompatEngine(InferenceEngine):
             return self.max_tokens
         # Same convention as OllamaEngine: a small budget shortens the cap.
         return max(64, int(self.max_tokens * min(1.0, max(0.2, budget / 10))))
+
+    def _pace(self) -> None:
+        """Enforce ``min_interval`` seconds between consecutive requests."""
+        if self.min_interval <= 0:
+            return
+        now = time.monotonic()
+        wait = self._last_request_at + self.min_interval - now
+        if wait > 0:
+            time.sleep(wait)
+        self._last_request_at = time.monotonic()
+
+    def _retry_delay(self, headers: Any, attempt: int) -> float:
+        """Honor Retry-After when present, else exponential backoff + jitter."""
+        if headers is not None:
+            retry_after = headers.get("Retry-After")
+            if retry_after:
+                try:
+                    return max(0.1, float(retry_after))
+                except ValueError:
+                    pass
+        base = self.retry_base_delay * (2 ** attempt)
+        return base + random.uniform(0.0, base * 0.25)

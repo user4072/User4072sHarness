@@ -162,6 +162,18 @@ def main() -> None:
         default=None,
         help="benchmark cache file (default data/<benchmark>_test.jsonl)",
     )
+    parser.add_argument(
+        "--min-interval",
+        type=float,
+        default=0.0,
+        help="minimum seconds between API requests (e.g. 6.0 for a 10 req/min quota)",
+    )
+    parser.add_argument(
+        "--max-retries",
+        type=int,
+        default=5,
+        help="retries for 429/5xx responses with exponential backoff (default 5)",
+    )
     args = parser.parse_args()
 
     if args.benchmark == "gsm8k":
@@ -176,6 +188,8 @@ def main() -> None:
             base_url=args.base_url or "https://api.openai.com/v1",
             env_var=args.api_key_env,
             response_format="json",
+            max_retries=args.max_retries,
+            min_interval=args.min_interval,
         )
     else:
         engine = OllamaEngine(
