@@ -174,6 +174,18 @@ def main() -> None:
         default=5,
         help="retries for 429/5xx responses with exponential backoff (default 5)",
     )
+    parser.add_argument(
+        "--resume",
+        default=None,
+        help="resume a previous run from its saved JSON (skips completed tasks, "
+        "updates the same file in place)",
+    )
+    parser.add_argument(
+        "--save-path",
+        default=None,
+        help="explicit output path for the JSON results (default: timestamped "
+        "file in results/)",
+    )
     args = parser.parse_args()
 
     if args.benchmark == "gsm8k":
@@ -181,6 +193,31 @@ def main() -> None:
         tasks = load_gsm8k(limit=args.limit, cache_path=cache)
     else:  # pragma: no cover - argparse restricts the choice
         raise ValueError(f"unknown benchmark: {args.benchmark}")
+
+    resumed_rows: list[dict] = []
+    resumed_elapsed = 0.0
+    if args.resume:
+        resume_data = json.loads(Path(args.resume).read_text(encoding="utf-8"))
+        resumed_rows = resume_data.get("rows", [])
+        resumed_elapsed = float(resume_data.get("elapsed_s", 0.0))
+        done = {row["task_id"] for row in resumed_rows}
+        remaining = [task for task in tasks if task.task_id not in done]
+        print(
+            f"Resuming {args.resume}: {len(done)} tasks already done, "
+            f"{len(remaining)} of {len(tasks)} remaining."
+        )
+        tasks = remaining
+
+    results_dir = Path("results")
+    results_dir.mkdir(exist_ok=True)
+    if args.save_path:
+        out_path = Path(args.save_path)
+    elif args.resume:
+        out_path = Path(args.resume)
+    else:
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        safe_model = args.model.replace("/", "_").replace(":", "_")
+        out_path = results_dir / f"v13_{args.benchmark}_{safe_model}_{stamp}.json"
 
     if args.engine == "openai":
         engine = OpenAICompatEngine(
@@ -204,14 +241,45 @@ def main() -> None:
     )
 
     print(
-        f"Benchmark: {args.benchmark} ({len(tasks)} tasks)  |  model: {args.model}  |  "
+        f"Benchmark: {args.benchmark} ({len(tasks)} tasks to run)  |  model: {args.model}  |  "
         f"engine: {engine.name}  |  endpoint: {engine.base_url}  |  "
         f"budget/task: {args.budget}"
     )
     print("=" * 100)
 
-    rows: list[dict] = []
+    rows: list[dict] = list(resumed_rows)
     started = time.perf_counter()
+
+    def save_state(elapsed: float) -> None:
+        """Checkpoint JSON + Markdown report so a killed run loses nothing."""
+        meta = {
+            "benchmark": args.benchmark,
+            "model": args.model,
+            "engine": engine.name,
+            "base_url": engine.base_url,
+            "tasks": len({row["task_id"] for row in rows}),
+            "budget": args.budget,
+            "threshold": args.threshold,
+            "samples": args.samples,
+            "elapsed_s": round(elapsed, 1),
+        }
+        out_path.write_text(
+            json.dumps(
+                {
+                    **meta,
+                    "summary": summarize(rows),
+                    "paired": paired_analysis(rows),
+                    "rows": rows,
+                },
+                indent=2,
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        out_path.with_suffix(".md").write_text(
+            render_markdown(meta, summarize(rows), paired_analysis(rows), rows),
+            encoding="utf-8",
+        )
     try:
         for index, task in enumerate(tasks, start=1):
             print(f"\n[{index}/{len(tasks)}] {task.question[:70]}...  (gold {task.gold})")
@@ -242,15 +310,17 @@ def main() -> None:
                     f"critics={row['critics']} resamples={row['resamples']}  "
                     f"answer: {row['answer'][:60]!r}"
                 )
+            save_state(time.perf_counter() - started + resumed_elapsed)
     except KeyboardInterrupt:
         print("\nInterrupted - saving partial results.")
 
-    elapsed = time.perf_counter() - started
+    elapsed = time.perf_counter() - started + resumed_elapsed
     summary = summarize(rows)
     analysis = paired_analysis(rows)
 
     print("\n" + "=" * 100)
-    print(f"Summary ({len(tasks)} tasks, {elapsed:.0f}s wall)")
+    n_tasks = len({row["task_id"] for row in rows})
+    print(f"Summary ({n_tasks} tasks, {elapsed:.0f}s wall)")
     print(
         f"  {'baseline':<14} {'accuracy':>9} {'solved':>7} {'avg cost':>9} "
         f"{'avg tokens':>11} {'efficiency':>11}"
@@ -270,36 +340,9 @@ def main() -> None:
             f"cost {stats['cost_delta']:+.2f}/task)"
         )
 
-    results_dir = Path("results")
-    results_dir.mkdir(exist_ok=True)
-    stamp = time.strftime("%Y%m%d-%H%M%S")
-    safe_model = args.model.replace("/", "_").replace(":", "_")
-    meta = {
-        "benchmark": args.benchmark,
-        "model": args.model,
-        "engine": engine.name,
-        "base_url": engine.base_url,
-        "tasks": len(tasks),
-        "budget": args.budget,
-        "threshold": args.threshold,
-        "samples": args.samples,
-        "elapsed_s": round(elapsed, 1),
-    }
-    out_path = results_dir / f"v13_{args.benchmark}_{safe_model}_{stamp}.json"
-    out_path.write_text(
-        json.dumps(
-            {**meta, "summary": summary, "paired": analysis, "rows": rows},
-            indent=2,
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
-    )
-    report_path = out_path.with_suffix(".md")
-    report_path.write_text(
-        render_markdown(meta, summary, analysis, rows), encoding="utf-8"
-    )
+    save_state(elapsed)
     print(f"\nResults saved to {out_path}")
-    print(f"Report saved to {report_path}")
+    print(f"Report saved to {out_path.with_suffix('.md')}")
 
 
 if __name__ == "__main__":
