@@ -52,10 +52,36 @@ def test_parse_decision_malformed_json_does_not_raise():
     decision = parse_decision("{not valid json}")
     assert decision.kind is DecisionKind.CONTINUE
 
-
 def test_parse_decision_empty_is_continue():
     decision = parse_decision("")
     assert decision.kind is DecisionKind.CONTINUE
+
+def test_parse_decision_final_key_variant():
+    raw = json.dumps({"final": "260"})
+    decision = parse_decision(raw)
+    assert decision.kind is DecisionKind.ANSWER
+    assert decision.content == "260"
+
+def test_parse_decision_final_answer_key_variant():
+    raw = json.dumps({"final_answer": "160"})
+    decision = parse_decision(raw)
+    assert decision.kind is DecisionKind.ANSWER
+    assert decision.content == "160"
+
+def test_parse_decision_truncated_json_recovers_answer():
+    # Token cap hit mid-string: the answer inside must not be lost.
+    decision = parse_decision('{"action": "ANSWER", "content": "18"')
+    assert decision.kind is DecisionKind.ANSWER
+    assert decision.content == "18"
+
+def test_parse_decision_truncated_json_no_content_is_continue():
+    decision = parse_decision('{"action": "ANSWER", "con')
+    assert decision.kind is DecisionKind.CONTINUE
+
+def test_parse_decision_carries_reasoning():
+    raw = json.dumps({"action": "ANSWER", "content": "4"})
+    decision = parse_decision(raw, reasoning="2+2 is 4")
+    assert decision.reasoning == "2+2 is 4"
 
 
 def test_task_state_lifecycle():

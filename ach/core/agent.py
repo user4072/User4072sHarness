@@ -47,7 +47,24 @@ def _message_from_dict(data: dict[str, Any]) -> Message:
     )
 
 
-def parse_decision(raw: str) -> Decision:
+def _repair_json(text: str) -> dict[str, Any] | None:
+    """Best-effort recovery of a JSON object from truncated model output.
+
+    Models with a small token cap frequently emit JSON that stops mid-string
+    (``{"action": "ANSWER", "content": "18"``). Rather than lose the answer,
+    try closing the string and the braces. Returns None when nothing works.
+    """
+    for suffix in ('"}', "}", '"}}', "}}"):
+        try:
+            data = json.loads(text + suffix)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(data, dict):
+            return data
+    return None
+
+
+def parse_decision(raw: str, reasoning: str = "") -> Decision:
     """Parse model output into a structured Decision.
 
     Accepts either a JSON object or plain text (treated as a final ANSWER).
@@ -58,18 +75,25 @@ def parse_decision(raw: str) -> Decision:
 
     - ``{"action": "ANSWER", "content": ...}``  (the requested protocol)
     - ``{"answer": ...}`` or ``{"content": ...}``  (missing ``action``)
+    - ``{"final": ...}`` / ``{"final_answer": ...}``  (common variants)
     - ``{"verdict": ..., "correction": ...}``      (critic responses)
     - ``{"action": "MESSAGE", "to": ..., "content": ...}`` or a ``messages``
       list of such dicts                             (inter-agent messages)
+
+    Truncated JSON (a token cap hit mid-object) is repaired best-effort by
+    :func:`_repair_json` so the answer inside it is not lost.
+
+    ``reasoning`` is the model's own reasoning trace for this step (when the
+    backend exposes one); it is carried on the Decision for the Harness to use.
     """
     text = raw.strip()
     if text.startswith("{") and text.endswith("}"):
         try:
             data = json.loads(text)
         except json.JSONDecodeError:
-            return Decision(kind=DecisionKind.CONTINUE, reasoning_trace=[text])
+            return Decision(kind=DecisionKind.CONTINUE, reasoning_trace=[text], reasoning=reasoning)
         if not isinstance(data, dict):
-            return Decision(kind=DecisionKind.CONTINUE, reasoning_trace=[text])
+            return Decision(kind=DecisionKind.CONTINUE, reasoning_trace=[text], reasoning=reasoning)
 
         action = str(data.get("action", "ANSWER")).upper()
         try:
@@ -77,7 +101,10 @@ def parse_decision(raw: str) -> Decision:
         except ValueError:
             kind = DecisionKind.CONTINUE
 
-        content = data.get("content", data.get("answer", ""))
+        content = data.get(
+            "content",
+            data.get("answer", data.get("final_answer", data.get("final", ""))),
+        )
         if not isinstance(content, str):
             content = json.dumps(content, ensure_ascii=False)
 
@@ -105,11 +132,32 @@ def parse_decision(raw: str) -> Decision:
             uncertainty=data.get("uncertainty"),
             verdict=data.get("verdict"),
             correction=data.get("correction"),
+            reasoning=reasoning,
         )
 
+    if text.startswith("{"):
+        # Truncated JSON: recover what we can instead of looping on CONTINUE.
+        data = _repair_json(text)
+        if data is not None:
+            content = data.get(
+                "content",
+                data.get("answer", data.get("final_answer", data.get("final", ""))),
+            )
+            if not isinstance(content, str):
+                content = json.dumps(content, ensure_ascii=False)
+            if content:
+                return Decision(
+                    kind=DecisionKind.ANSWER,
+                    content=content,
+                    verdict=data.get("verdict"),
+                    correction=data.get("correction"),
+                    reasoning=reasoning,
+                )
+        return Decision(kind=DecisionKind.CONTINUE, reasoning_trace=[text], reasoning=reasoning)
+
     if text:
-        return Decision(kind=DecisionKind.ANSWER, content=text)
-    return Decision(kind=DecisionKind.CONTINUE)
+        return Decision(kind=DecisionKind.ANSWER, content=text, reasoning=reasoning)
+    return Decision(kind=DecisionKind.CONTINUE, reasoning=reasoning)
 
 
 @dataclass(slots=True)
@@ -143,7 +191,7 @@ class Agent:
         prompt = self._build_prompt()
         result = self.engine.infer(prompt, budget=budget, response_format="json")
         self.stats = _merge_stats(self.stats, result.stats)
-        decision = parse_decision(result.text)
+        decision = parse_decision(result.text, reasoning=result.reasoning)
         self.history.append(decision)
         if decision.kind is DecisionKind.ANSWER and self.status is AgentStatus.ACTIVE:
             self.status = AgentStatus.TERMINATED
@@ -162,7 +210,7 @@ class Agent:
         prompt = self._build_prompt()
         result = self.engine.infer(prompt, budget=budget, response_format="json")
         self.stats = _merge_stats(self.stats, result.stats)
-        decision = parse_decision(result.text)
+        decision = parse_decision(result.text, reasoning=result.reasoning)
         self.samples.append(decision)
         return decision
 
@@ -218,16 +266,25 @@ class Agent:
     def _build_critic_prompt(self) -> str:
         claim = self.state.get("claim", "")
         task_goal = self.state.get("task_goal", "")
-        return (
+        reasoning = str(self.state.get("solver_reasoning", "") or "")
+        prompt = (
             f"You are critic agent {self.id}. Independently verify this claim.\n"
             f"Original problem: {task_goal}\n"
             f"Claim: {claim}\n"
+        )
+        if reasoning:
+            prompt += (
+                "Solver's reasoning trace (check it for mistakes, but verify "
+                f"independently): {reasoning[:1500]}\n"
+            )
+        prompt += (
             "Solve the original problem yourself, then compare with the claim.\n"
             "Respond with a JSON object: {\"action\": \"ANSWER\", "
             "\"verdict\": \"CORRECT\" or \"INCORRECT\", "
             "\"correction\": \"the correct answer if INCORRECT, else empty\", "
             "\"confidence\": 0.0-1.0}."
         )
+        return prompt
 
 
 def _merge_stats(a: StepStats, b: StepStats) -> StepStats:

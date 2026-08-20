@@ -106,13 +106,13 @@ class OpenAICompatEngine(InferenceEngine):
 
         started = time.perf_counter()
         body = ""
+        data: dict[str, Any] = {}
         for attempt in range(self.max_retries + 1):
             self._pace()
             started = time.perf_counter()
             try:
                 with urllib.request.urlopen(request, timeout=self.timeout) as resp:
                     body = resp.read().decode("utf-8")
-                break
             except urllib.error.HTTPError as exc:
                 detail = exc.read().decode("utf-8", errors="replace")[:300]
                 if exc.code in RETRYABLE_STATUS and attempt < self.max_retries:
@@ -129,11 +129,22 @@ class OpenAICompatEngine(InferenceEngine):
                 raise RuntimeError(
                     f"OpenAI-compatible request failed for model {self.model!r}: {exc}"
                 ) from exc
+            data = json.loads(body)
+            # Some gateways answer HTTP 200 with an error object in the body
+            # ("The server had an error while..."). Treat that like a 5xx:
+            # retry it instead of scoring an error message as an answer.
+            if self._looks_like_error(data) and attempt < self.max_retries:
+                time.sleep(self._retry_delay(None, attempt))
+                continue
+            break
         latency_ms = (time.perf_counter() - started) * 1000.0
 
-        data = json.loads(body)
         choices = data.get("choices") or [{}]
-        text = (choices[0].get("message") or {}).get("content", "") or ""
+        message = choices[0].get("message") or {}
+        text = message.get("content", "") or ""
+        # Reasoning models expose their chain of thought separately; surface
+        # it so the Harness can feed it to critics and compare across samples.
+        reasoning = message.get("reasoning_content", "") or ""
         usage = data.get("usage") or {}
         prompt_tokens = int(usage.get("prompt_tokens", 0))
         completion_tokens = int(usage.get("completion_tokens", 0))
@@ -144,13 +155,31 @@ class OpenAICompatEngine(InferenceEngine):
             latency_ms=latency_ms,
             cost=self.fixed_cost + self.token_cost * completion_tokens,
         )
-        return InferenceResult(text=text, stats=stats, meta=data)
+        return InferenceResult(text=text, stats=stats, meta=data, reasoning=reasoning)
+
+    @staticmethod
+    def _looks_like_error(data: dict[str, Any]) -> bool:
+        """True when a 200 response body is actually an error payload."""
+        if isinstance(data.get("error"), dict):
+            return True
+        choices = data.get("choices")
+        if isinstance(choices, list) and choices:
+            content = str((choices[0].get("message") or {}).get("content") or "")
+            lowered = content.lower()
+            return '"error"' in lowered and (
+                "the server had an error" in lowered
+                or "internal server error" in lowered
+            )
+        return False
 
     def _resolve_max_tokens(self, budget: float | None) -> int:
         if budget is None:
             return self.max_tokens
         # Same convention as OllamaEngine: a small budget shortens the cap.
-        return max(64, int(self.max_tokens * min(1.0, max(0.2, budget / 10))))
+        # Floor of 256: reasoning models spend tokens on their chain of
+        # thought before the answer, and a 64-token cap truncates the JSON
+        # protocol object mid-string.
+        return max(256, int(self.max_tokens * min(1.0, max(0.2, budget / 10))))
 
     def _pace(self) -> None:
         """Enforce ``min_interval`` seconds between consecutive requests."""

@@ -100,6 +100,10 @@ class Decision:
     # Critic-only fields: verdict on a claim and a corrected answer.
     verdict: str | None = None
     correction: str | None = None
+    # The model's own reasoning trace for this step, when the backend exposes
+    # one (e.g. ``reasoning_content`` on reasoning models). Harness-level
+    # signal: critics read it, and self-consistency can compare traces.
+    reasoning: str = ""
 
 
 @dataclass(slots=True)

@@ -6,7 +6,7 @@ import pytest
 
 from ach.core.agent import Agent
 from ach.core.types import Decision, DecisionKind, StepStats
-from ach.core.uncertainty import SelfConsistencyEstimator, vote_margin
+from ach.core.uncertainty import SelfConsistencyEstimator, trace_disagreement, vote_margin
 from ach.inference.base import InferenceEngine, InferenceResult
 
 
@@ -104,3 +104,26 @@ def test_vote_margin():
     assert vote_margin([]) == 0.0
     # Empty votes count against the margin.
     assert vote_margin(["", "", "4"]) == 1.0 / 3.0
+
+
+def test_trace_disagreement_identical_traces():
+    traces = ["first add 2 and 2 to get 4", "first add 2 and 2 to get 4"]
+    assert trace_disagreement(traces) == 0.0
+
+
+def test_trace_disagreement_disjoint_traces():
+    traces = ["alpha beta gamma", "one two three"]
+    assert trace_disagreement(traces) == 1.0
+
+
+def test_trace_disagreement_partial_overlap():
+    traces = ["add 2 and 2", "add 3 and 3"]
+    value = trace_disagreement(traces)
+    assert value is not None and 0.0 < value < 1.0
+
+
+def test_trace_disagreement_needs_two_traces():
+    assert trace_disagreement(["only one"]) is None
+    assert trace_disagreement([]) is None
+    # Empty/whitespace traces are dropped.
+    assert trace_disagreement(["a b", "", "   "]) is None

@@ -14,7 +14,7 @@ from ach.core.energy import energy_from_outcome
 from ach.core.information_value import information_value
 from ach.core.lifecycle import LifecyclePolicy, reap
 from ach.core.types import AgentStatus, Decision, DecisionKind, Message, TaskState
-from ach.core.uncertainty import majority_vote, vote_margin
+from ach.core.uncertainty import majority_vote, trace_disagreement, vote_margin
 from ach.memory.memory import MemoryStore
 from ach.scheduling.resource_manager import Budget
 from ach.scheduling.scheduler import Scheduler
@@ -73,6 +73,7 @@ class AdaptivePolicy:
         probe_cost: float = 0.1,
         ensemble_margin: float = 0.5,
         consensus_margin: float = 1.0,
+        reasoning_uncertainty: bool = False,
     ):
         if escalation not in ("critic", "ensemble"):
             raise ValueError(f"unknown escalation mechanism: {escalation}")
@@ -99,6 +100,10 @@ class AdaptivePolicy:
         # Minimum self-consistency agreement to adopt a consensus without
         # critic verification. 1.0 trusts only a unanimous consensus.
         self.consensus_margin = consensus_margin
+        # When the backend exposes the model's own reasoning trace, also treat
+        # disagreement *across traces* (not just final answers) as an
+        # uncertainty signal: the maximum of answer- and trace-disagreement.
+        self.reasoning_uncertainty = reasoning_uncertainty
 
     def measure_uncertainty(
         self, agent: Agent, decision: Decision, allocate=None
@@ -116,7 +121,17 @@ class AdaptivePolicy:
         if self.estimator is not None:
             result = self.estimator.estimate(agent, decision, allocate=allocate)
             agreement = result.agreement if result.n_samples else None
-            return result.uncertainty, result.consensus, agreement
+            uncertainty = result.uncertainty
+            if self.reasoning_uncertainty:
+                # Same model, same prompt, different traces: when the model's
+                # own reasoning paths diverge, the answer is less trustworthy
+                # even if the final answers happen to agree.
+                trace_uncertainty = trace_disagreement(
+                    [decision.reasoning] + [s.reasoning for s in agent.samples]
+                )
+                if trace_uncertainty is not None:
+                    uncertainty = max(uncertainty, trace_uncertainty)
+            return uncertainty, result.consensus, agreement
         return None, None, None
 
     def should_escalate(self, uncertainty: float | None) -> bool:
@@ -154,6 +169,9 @@ class AdaptivePolicy:
             "claim": decision.content,
             # The critic needs the original problem to verify independently.
             "task_goal": task_goal or agent.goal,
+            # The solver's own reasoning trace, when the backend exposed one:
+            # the critic checks it for mistakes as well as the claim itself.
+            "solver_reasoning": decision.reasoning,
         }
 
 
@@ -754,6 +772,8 @@ class Runtime:
         critic.state["claim"] = spec["claim"]
         critic.state["task_goal"] = spec["task_goal"]
         critic.state["solver"] = solver.id
+        if spec.get("solver_reasoning"):
+            critic.state["solver_reasoning"] = spec["solver_reasoning"]
         self.add_agent(critic)
         self.graph.connect(solver.id, critic.id)
         return critic

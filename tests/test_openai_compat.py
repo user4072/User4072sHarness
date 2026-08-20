@@ -17,6 +17,7 @@ class FakeCompletions(BaseHTTPRequestHandler):
 
     requests: list[dict] = []
     flaky_remaining: int = 0
+    error_payload_remaining: int = 0
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -32,9 +33,33 @@ class FakeCompletions(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(payload)
             return
+        if "errpayload" in self.path and FakeCompletions.error_payload_remaining > 0:
+            FakeCompletions.error_payload_remaining -= 1
+            # HTTP 200 but the body is an error object (gateway behavior).
+            response = {"error": {"message": "The server had an error while processing"}}
+            payload = json.dumps(response).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+            return
         if "bogus" in self.path:
             payload = b'{"error": "boom"}'
             self.send_response(500)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+            return
+        if "reason" in self.path:
+            response = {
+                "choices": [{"message": {"role": "assistant", "content": "4",
+                                          "reasoning_content": "2+2 is 4"}}],
+                "usage": {"prompt_tokens": 5, "completion_tokens": 3, "total_tokens": 8},
+            }
+            payload = json.dumps(response).encode("utf-8")
+            self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(payload)))
             self.end_headers()
@@ -59,6 +84,7 @@ class FakeCompletions(BaseHTTPRequestHandler):
 def server():
     FakeCompletions.requests = []
     FakeCompletions.flaky_remaining = 0
+    FakeCompletions.error_payload_remaining = 0
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), FakeCompletions)
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)
     thread.start()
@@ -91,8 +117,8 @@ def test_budget_caps_max_tokens(server):
     )
     engine.infer("prompt", budget=1.0)
     sent = FakeCompletions.requests[-1]
-    # budget 1.0 -> max(64, 1024 * 0.2) = 204
-    assert sent["body"]["max_tokens"] == 204
+    # budget 1.0 -> max(256, 1024 * 0.2) = 256 (floor protects the JSON protocol)
+    assert sent["body"]["max_tokens"] == 256
 
 
 def test_token_cost_accounting(server):
@@ -160,3 +186,23 @@ def test_pacing_spaces_requests(server):
     engine.infer("prompt")
     engine.infer("prompt")
     assert time.monotonic() - start >= 0.28
+
+
+def test_reasoning_content_surfaced(server):
+    engine = OpenAICompatEngine("gpt-4o-mini", base_url=server, api_key="sk-test")
+    engine.base_url = server + "/reason"
+    result = engine.infer("prompt")
+    assert result.text == "4"
+    assert result.reasoning == "2+2 is 4"
+
+
+def test_error_payload_in_200_is_retried(server):
+    FakeCompletions.error_payload_remaining = 1
+    engine = OpenAICompatEngine(
+        "gpt-4o-mini", base_url=server, api_key="sk-test", retry_base_delay=0.01
+    )
+    engine.base_url = server + "/errpayload"
+    result = engine.infer("prompt")
+    assert "42" in result.text
+    hits = [r for r in FakeCompletions.requests if "errpayload" in r["path"]]
+    assert len(hits) == 2

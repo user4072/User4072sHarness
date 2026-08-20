@@ -20,6 +20,9 @@ class InferenceResult:
     text: str = ""
     stats: StepStats = field(default_factory=StepStats)
     meta: dict[str, Any] = field(default_factory=dict)
+    # The model's own reasoning trace, when the backend exposes one (e.g.
+    # ``reasoning_content`` on reasoning models). Empty otherwise.
+    reasoning: str = ""
 
 
 class InferenceEngine(ABC):

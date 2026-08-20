@@ -50,3 +50,29 @@ def score_numeric(answer_text: str, gold: str) -> float:
     if extracted is None:
         return 0.0
     return 1.0 if numeric_equal(extracted, gold) else 0.0
+
+
+#: A standalone multiple-choice letter (A-H), case-insensitive.
+_CHOICE_RE = re.compile(r"\b([A-Ha-h])\b")
+
+
+def extract_choice(text: str) -> str | None:
+    """Return the last standalone choice letter in ``text``, uppercased.
+
+    Tolerant of the shapes models actually produce: plain letters ("B"),
+    sentences ("the answer is B"), and JSON protocol objects
+    (``{"action": "ANSWER", "content": "B"}``). Word boundaries keep letters
+    inside ordinary words from matching. Returns None when no letter appears.
+    """
+    matches = _CHOICE_RE.findall(text)
+    if not matches:
+        return None
+    return matches[-1].upper()
+
+
+def score_choice(answer_text: str, gold: str) -> float:
+    """1.0 when the extracted choice letter equals the gold letter."""
+    extracted = extract_choice(answer_text)
+    if extracted is None:
+        return 0.0
+    return 1.0 if extracted == gold.strip().upper() else 0.0

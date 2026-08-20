@@ -52,19 +52,33 @@ from ach.core.uncertainty import SelfConsistencyEstimator
 from ach.inference.base import InferenceEngine
 from ach.inference.llm import OllamaEngine
 from ach.inference.openai_compat import OpenAICompatEngine
-from experiments.benchmarks import BenchmarkTask, score_numeric
+from experiments.benchmarks import BenchmarkTask, score_choice, score_numeric
 from experiments.benchmarks.gsm8k import load_gsm8k
+from experiments.benchmarks.mmlu import load_mmlu
 from experiments.benchmarks.report import paired_analysis, render_markdown
 
-PROMPT_SUFFIX = " Answer with just the final number."
+# Per-benchmark answer protocol: what the model must emit and how it is scored.
+BENCHMARK_CONFIG = {
+    "gsm8k": {
+        "prompt_suffix": " Answer with just the final number.",
+        "score": score_numeric,
+    },
+    "mmlu": {
+        "prompt_suffix": " Answer with just the letter of the correct choice.",
+        "score": score_choice,
+    },
+}
+
+# Set in main() from BENCHMARK_CONFIG for the chosen benchmark.
+PROMPT_SUFFIX = ""
 
 
-def run_one_shot(engine: InferenceEngine, task: BenchmarkTask) -> dict:
+def run_one_shot(engine: InferenceEngine, task: BenchmarkTask, score) -> dict:
     result = engine.infer(task.question + PROMPT_SUFFIX)
     return {
         "baseline": "A: one-shot",
         "answer": result.text.strip(),
-        "quality": score_numeric(result.text, task.gold),
+        "quality": score(result.text, task.gold),
         "cost": result.stats.cost,
         "tokens": result.stats.total_tokens,
         "latency_ms": result.stats.latency_ms,
@@ -81,6 +95,7 @@ def run_harness(
     name: str,
     policy: AdaptivePolicy | None,
     budget: float,
+    score,
 ) -> dict:
     runtime = Runtime(engine, budget=budget, policy=policy)
     started = time.perf_counter()
@@ -90,7 +105,7 @@ def run_harness(
     return {
         "baseline": name,
         "answer": answer,
-        "quality": score_numeric(answer, task.gold),
+        "quality": score(answer, task.gold),
         "cost": outcome.get("budget_spent", 0.0),
         "tokens": outcome.get("total_tokens", 0),
         "latency_ms": latency_ms,
@@ -142,7 +157,7 @@ def main() -> None:
         default="OPENAI_API_KEY",
         help="environment variable holding the API key (default OPENAI_API_KEY)",
     )
-    parser.add_argument("--benchmark", choices=["gsm8k"], default="gsm8k")
+    parser.add_argument("--benchmark", choices=["gsm8k", "mmlu"], default="gsm8k")
     parser.add_argument(
         "--limit",
         type=int,
@@ -161,6 +176,23 @@ def main() -> None:
         "--cache-path",
         default=None,
         help="benchmark cache file (default data/<benchmark>_test.jsonl)",
+    )
+    parser.add_argument(
+        "--subjects",
+        default=None,
+        help="MMLU only: comma-separated subject names to restrict to",
+    )
+    parser.add_argument(
+        "--reasoning-uncertainty",
+        action="store_true",
+        help="also treat disagreement across the model's reasoning traces as an "
+        "uncertainty signal (needs a backend that exposes reasoning_content)",
+    )
+    parser.add_argument(
+        "--max-tokens",
+        type=int,
+        default=1024,
+        help="per-request generation cap passed to the engine (default 1024)",
     )
     parser.add_argument(
         "--min-interval",
@@ -188,9 +220,21 @@ def main() -> None:
     )
     args = parser.parse_args()
 
+    global PROMPT_SUFFIX
+    PROMPT_SUFFIX = BENCHMARK_CONFIG[args.benchmark]["prompt_suffix"]
+    score = BENCHMARK_CONFIG[args.benchmark]["score"]
+
     if args.benchmark == "gsm8k":
         cache = args.cache_path or os.path.join("data", "gsm8k_test.jsonl")
         tasks = load_gsm8k(limit=args.limit, cache_path=cache)
+    elif args.benchmark == "mmlu":
+        cache = args.cache_path or os.path.join("data", "mmlu_test.jsonl")
+        subjects = (
+            [s.strip() for s in args.subjects.split(",") if s.strip()]
+            if args.subjects
+            else None
+        )
+        tasks = load_mmlu(limit=args.limit, cache_path=cache, subjects=subjects)
     else:  # pragma: no cover - argparse restricts the choice
         raise ValueError(f"unknown benchmark: {args.benchmark}")
 
@@ -227,17 +271,21 @@ def main() -> None:
             response_format="json",
             max_retries=args.max_retries,
             min_interval=args.min_interval,
+            max_tokens=args.max_tokens,
         )
     else:
         engine = OllamaEngine(
             model=args.model,
             base_url=args.base_url or "http://localhost:11434",
             response_format="json",
+            num_predict=args.max_tokens,
         )
     estimator = SelfConsistencyEstimator(samples=args.samples)
     fixed_policy = AdaptivePolicy(always_spawn=True)
     adaptive_policy = AdaptivePolicy(
-        uncertainty_threshold=args.threshold, estimator=estimator
+        uncertainty_threshold=args.threshold,
+        estimator=estimator,
+        reasoning_uncertainty=args.reasoning_uncertainty,
     )
 
     print(
@@ -283,12 +331,17 @@ def main() -> None:
     try:
         for index, task in enumerate(tasks, start=1):
             print(f"\n[{index}/{len(tasks)}] {task.question[:70]}...  (gold {task.gold})")
-            a = run_one_shot(engine, task)
+            a = run_one_shot(engine, task, score)
             runs = [a]
             if args.include_fixed:
                 runs.append(
                     run_harness(
-                        engine, task, name="B: fixed", policy=fixed_policy, budget=args.budget
+                        engine,
+                        task,
+                        name="B: fixed",
+                        policy=fixed_policy,
+                        budget=args.budget,
+                        score=score,
                     )
                 )
             runs.append(
@@ -298,6 +351,7 @@ def main() -> None:
                     name="C: adaptive",
                     policy=adaptive_policy,
                     budget=args.budget,
+                    score=score,
                 )
             )
             for row in runs:

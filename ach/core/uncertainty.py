@@ -16,6 +16,7 @@ critic is spawned.
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -66,6 +67,39 @@ def vote_margin(answers: list[str]) -> float:
         return 0.0
     _top_key, count = Counter(non_empty).most_common(1)[0]
     return count / len(normalized)
+
+
+_WORD_RE = re.compile(r"[a-z0-9]+(?:\.[0-9]+)?")
+
+
+def _tokenize(text: str) -> set[str]:
+    """Lowercase word/number tokens of a reasoning trace."""
+    return set(_WORD_RE.findall(text.lower()))
+
+
+def trace_disagreement(traces: list[str]) -> float | None:
+    """Uncertainty from disagreement across the model's own reasoning traces.
+
+    Reasoning models expose their chain of thought; when the same prompt
+    yields traces that diverge (different intermediate values, different
+    paths), the answer is less trustworthy even if the final answers happen
+    to agree. The signal is ``1 - mean pairwise Jaccard similarity`` over the
+    traces' token sets: 0.0 for identical wording, approaching 1.0 for
+    disjoint traces. Returns None when fewer than two non-empty traces exist
+    (no signal), so callers can fall back to answer-level disagreement.
+    """
+    token_sets = [_tokenize(trace) for trace in traces if trace and trace.strip()]
+    token_sets = [tokens for tokens in token_sets if tokens]
+    if len(token_sets) < 2:
+        return None
+    similarities: list[float] = []
+    for i in range(len(token_sets)):
+        for j in range(i + 1, len(token_sets)):
+            union = len(token_sets[i] | token_sets[j])
+            similarities.append(
+                len(token_sets[i] & token_sets[j]) / union if union else 0.0
+            )
+    return 1.0 - sum(similarities) / len(similarities)
 
 
 @dataclass(slots=True)

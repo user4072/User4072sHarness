@@ -8,11 +8,14 @@ import pytest
 
 from experiments.benchmarks import (
     BenchmarkTask,
+    extract_choice,
     extract_last_number,
     numeric_equal,
+    score_choice,
     score_numeric,
 )
 from experiments.benchmarks.gsm8k import gold_from_solution, load_gsm8k
+from experiments.benchmarks.mmlu import format_question, load_mmlu
 from experiments.v13_external_benchmark import summarize
 
 
@@ -46,6 +49,88 @@ def test_score_numeric():
     assert score_numeric("The final answer is 70,000", "70000") == 1.0
     assert score_numeric("I think 54", "540") == 0.0
     assert score_numeric("no number at all", "5") == 0.0
+
+
+def test_extract_choice_plain():
+    assert extract_choice("B") == "B"
+    assert extract_choice("the answer is C") == "C"
+
+
+def test_extract_choice_takes_last():
+    assert extract_choice("A is wrong, so D") == "D"
+
+
+def test_extract_choice_json_protocol():
+    assert extract_choice('{"action": "ANSWER", "content": "B"}') == "B"
+
+
+def test_extract_choice_ignores_letters_in_words():
+    # 'a' inside 'cat' must not match; only standalone letters count.
+    assert extract_choice("the cat sat") is None
+
+
+def test_extract_choice_none():
+    assert extract_choice("no letter here 123") is None
+
+
+def test_score_choice():
+    assert score_choice("B", "B") == 1.0
+    assert score_choice("the answer is b", "B") == 1.0
+    assert score_choice("C", "B") == 0.0
+    assert score_choice("no letter", "B") == 0.0
+
+
+def test_format_question():
+    record = {
+        "question": "Pick one.",
+        "choices": ["alpha", "beta", "gamma", "delta"],
+        "answer": 2,
+    }
+    text = format_question(record)
+    assert "Pick one." in text
+    assert "A. alpha" in text
+    assert "D. delta" in text
+
+
+def test_load_mmlu_from_fixture(tmp_path):
+    fixture = tmp_path / "mmlu.jsonl"
+    records = [
+        {"question": "Q1?", "choices": ["a", "b", "c", "d"], "answer": 0, "subject": "math"},
+        {"question": "Q2?", "choices": ["a", "b", "c", "d"], "answer": 3, "subject": "physics"},
+    ]
+    fixture.write_text("\n".join(json.dumps(r) for r in records), encoding="utf-8")
+    tasks = load_mmlu(cache_path=str(fixture), download=False)
+    assert [t.gold for t in tasks] == ["A", "D"]
+    assert tasks[0].task_id == "mmlu-0"
+    assert "A. a" in tasks[0].question
+
+
+def test_load_mmlu_subject_filter(tmp_path):
+    fixture = tmp_path / "mmlu.jsonl"
+    records = [
+        {"question": "Q1?", "choices": ["a", "b", "c", "d"], "answer": 0, "subject": "math"},
+        {"question": "Q2?", "choices": ["a", "b", "c", "d"], "answer": 1, "subject": "physics"},
+    ]
+    fixture.write_text("\n".join(json.dumps(r) for r in records), encoding="utf-8")
+    tasks = load_mmlu(cache_path=str(fixture), download=False, subjects=["physics"])
+    assert len(tasks) == 1
+    assert tasks[0].gold == "B"
+
+
+def test_load_mmlu_limit(tmp_path):
+    fixture = tmp_path / "mmlu.jsonl"
+    records = [
+        {"question": f"Q{i}?", "choices": ["a", "b", "c", "d"], "answer": i % 4, "subject": "s"}
+        for i in range(5)
+    ]
+    fixture.write_text("\n".join(json.dumps(r) for r in records), encoding="utf-8")
+    tasks = load_mmlu(limit=2, cache_path=str(fixture), download=False)
+    assert len(tasks) == 2
+
+
+def test_load_mmlu_missing_cache_no_download(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        load_mmlu(cache_path=str(tmp_path / "nope.jsonl"), download=False)
 
 
 def test_gold_from_solution():

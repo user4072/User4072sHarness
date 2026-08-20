@@ -27,6 +27,26 @@ class ScriptedEngine(InferenceEngine):
         return InferenceResult(text=answer, stats=StepStats(total_tokens=1, cost=1.0))
 
 
+class ReasoningScriptedEngine(InferenceEngine):
+    """One fixed answer, but a different reasoning trace per call."""
+
+    name = "reasoning-scripted"
+
+    def __init__(self, answer: str, traces: list[str]):
+        self.answer = answer
+        self.traces = list(traces)
+        self.calls = 0
+
+    def infer(self, prompt, budget=None, response_format=None):
+        trace = self.traces[self.calls % len(self.traces)]
+        self.calls += 1
+        return InferenceResult(
+            text=self.answer,
+            stats=StepStats(total_tokens=1, cost=1.0),
+            reasoning=trace,
+        )
+
+
 def test_runtime_completes_task_with_mock_engine():
     engine = MockEngine(fixed_cost=1.0)
     task = make_task("What is 2 + 2?", budget=10.0)
@@ -193,6 +213,46 @@ def test_self_consistency_consensus_adopted_without_critic():
 
     assert outcome["answer"] == "10"
     assert outcome["critics_spawned"] == 0
+
+
+def test_reasoning_trace_disagreement_escalates():
+    # Every sample agrees on the answer (answer-level uncertainty 0), but the
+    # model's own reasoning traces diverge. With reasoning_uncertainty on, the
+    # trace disagreement raises the signal and a critic is spawned.
+    engine = ReasoningScriptedEngine(
+        answer='{"action":"ANSWER","content":"42"}',
+        traces=["multiply six by seven to get forty two", "totally unrelated words here"],
+    )
+    task = make_task("What is 6 * 7?", budget=20.0)
+    policy = AdaptivePolicy(
+        uncertainty_threshold=0.5,
+        estimator=SelfConsistencyEstimator(samples=2),
+        reasoning_uncertainty=True,
+    )
+    runtime = Runtime(engine, budget=20.0, policy=policy)
+    outcome = runtime.run(task, max_steps=10)
+
+    assert outcome["critics_spawned"] == 1
+    assert outcome["answer"] == "42"
+
+
+def test_reasoning_trace_agreement_does_not_escalate():
+    # Identical traces -> no trace disagreement -> no critic despite the flag.
+    engine = ReasoningScriptedEngine(
+        answer='{"action":"ANSWER","content":"42"}',
+        traces=["multiply six by seven to get forty two"],
+    )
+    task = make_task("What is 6 * 7?", budget=20.0)
+    policy = AdaptivePolicy(
+        uncertainty_threshold=0.5,
+        estimator=SelfConsistencyEstimator(samples=2),
+        reasoning_uncertainty=True,
+    )
+    runtime = Runtime(engine, budget=20.0, policy=policy)
+    outcome = runtime.run(task, max_steps=10)
+
+    assert outcome["critics_spawned"] == 0
+    assert outcome["answer"] == "42"
 
 
 # -- Cheap probes and thin-vote verification ---------------------------------
