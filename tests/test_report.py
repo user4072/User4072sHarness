@@ -73,6 +73,44 @@ def test_paired_analysis_no_division_by_zero():
     assert stats["regression_rate"] == 0.0
 
 
+def test_paired_analysis_skips_endpoint_errors():
+    rows = make_rows()
+    # An endpoint failure on either side is not a harness outcome: the pair
+    # is excluded so it can neither inflate repairs nor regressions.
+    rows += [
+        {"task_id": "t5", "baseline": ONE_SHOT, "quality": 0.0, "cost": 0.0,
+         "answer": "", "gold": "9", "error": "HTTP 503"},
+        {"task_id": "t5", "baseline": "C: adaptive", "quality": 1.0, "cost": 1.2,
+         "answer": "9", "gold": "9"},
+        {"task_id": "t6", "baseline": ONE_SHOT, "quality": 1.0, "cost": 1.0,
+         "answer": "7", "gold": "7"},
+        {"task_id": "t6", "baseline": "C: adaptive", "quality": 0.0, "cost": 0.0,
+         "answer": "", "gold": "7", "error": "HTTP 503"},
+    ]
+    stats = paired_analysis(rows)["C: adaptive"]
+    assert stats["pairs"] == 4
+    assert stats["fixed"] == 1
+    assert stats["broke"] == 1
+
+
+def test_render_markdown_marks_error_rows():
+    rows = [
+        {"task_id": "t0", "baseline": ONE_SHOT, "quality": 0.0, "cost": 0.0,
+         "answer": "", "gold": "9", "error": "HTTP 503"},
+        {"task_id": "t0", "baseline": "C: adaptive", "quality": 1.0, "cost": 1.2,
+         "answer": "9", "gold": "9"},
+    ]
+    meta = {"benchmark": "gsm8k", "model": "m", "tasks": 1, "elapsed_s": 1.0}
+    summary = {
+        ONE_SHOT: {"tasks": 1, "accuracy": 0.0, "solved": 0.0, "total_cost": 0.0,
+                   "avg_cost": 0.0, "avg_tokens": 0.0, "efficiency": 0.0},
+        "C: adaptive": {"tasks": 1, "accuracy": 1.0, "solved": 1.0, "total_cost": 1.2,
+                        "avg_cost": 1.2, "avg_tokens": 10.0, "efficiency": 0.83},
+    }
+    md = render_markdown(meta, summary, paired_analysis(rows), rows)
+    assert "ERROR" in md
+
+
 def test_render_markdown_contains_key_sections():
     rows = make_rows()
     meta = {

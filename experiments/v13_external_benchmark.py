@@ -116,6 +116,22 @@ def run_harness(
     }
 
 
+def _error_row(name: str, exc: Exception) -> dict:
+    """Row for a baseline whose requests failed after all engine retries."""
+    return {
+        "baseline": name,
+        "answer": "",
+        "quality": 0.0,
+        "cost": 0.0,
+        "tokens": 0,
+        "latency_ms": 0.0,
+        "steps": 0,
+        "critics": 0,
+        "resamples": 0,
+        "error": str(exc)[:300],
+    }
+
+
 def summarize(rows: list[dict]) -> dict[str, dict[str, float]]:
     summary: dict[str, dict[str, float]] = {}
     for name in sorted({row["baseline"] for row in rows}):
@@ -331,29 +347,41 @@ def main() -> None:
     try:
         for index, task in enumerate(tasks, start=1):
             print(f"\n[{index}/{len(tasks)}] {task.question[:70]}...  (gold {task.gold})")
-            a = run_one_shot(engine, task, score)
+            try:
+                a = run_one_shot(engine, task, score)
+            except RuntimeError as exc:
+                print(f"  A: one-shot  FAILED: {str(exc)[:100]}")
+                a = _error_row("A: one-shot", exc)
             runs = [a]
             if args.include_fixed:
+                try:
+                    runs.append(
+                        run_harness(
+                            engine,
+                            task,
+                            name="B: fixed",
+                            policy=fixed_policy,
+                            budget=args.budget,
+                            score=score,
+                        )
+                    )
+                except RuntimeError as exc:
+                    print(f"  B: fixed     FAILED: {str(exc)[:100]}")
+                    runs.append(_error_row("B: fixed", exc))
+            try:
                 runs.append(
                     run_harness(
                         engine,
                         task,
-                        name="B: fixed",
-                        policy=fixed_policy,
+                        name="C: adaptive",
+                        policy=adaptive_policy,
                         budget=args.budget,
                         score=score,
                     )
                 )
-            runs.append(
-                run_harness(
-                    engine,
-                    task,
-                    name="C: adaptive",
-                    policy=adaptive_policy,
-                    budget=args.budget,
-                    score=score,
-                )
-            )
+            except RuntimeError as exc:
+                print(f"  C: adaptive  FAILED: {str(exc)[:100]}")
+                runs.append(_error_row("C: adaptive", exc))
             for row in runs:
                 row["task_id"] = task.task_id
                 row["gold"] = task.gold

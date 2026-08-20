@@ -46,6 +46,10 @@ def paired_analysis(rows: list[dict]) -> dict[str, dict[str, float]]:
             x = runs.get(name)
             if a is None or x is None:
                 continue
+            # Endpoint failures (after all engine retries) are not harness
+            # outcomes; excluding them keeps repair/break rates honest.
+            if a.get("error") or x.get("error"):
+                continue
             pairs += 1
             cost_a += a["cost"]
             cost_x += x["cost"]
@@ -182,7 +186,8 @@ def render_markdown(
         runs = by_task[task_id]
         gold = next(iter(runs.values()))["gold"]
         answers = [
-            (runs.get(b, {}).get("answer", "") or "")[:30].replace("|", "/")
+            "ERROR" if runs.get(b, {}).get("error")
+            else (runs.get(b, {}).get("answer", "") or "")[:30].replace("|", "/")
             for b in baselines
         ]
         oks = [
