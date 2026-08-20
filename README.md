@@ -30,7 +30,9 @@ Supporting pieces:
 
 - `ach/inference/` — `InferenceEngine` interface, deterministic `MockEngine`
   (fallible, task-dependent difficulty, calibrated/flat/omitted uncertainty
-  regimes), `OllamaEngine` adapter (stdlib-only HTTP client)
+  regimes), `OllamaEngine` adapter, and `OpenAICompatEngine` adapter for any
+  OpenAI-compatible `/chat/completions` endpoint (OpenAI, OpenRouter, Groq,
+  vLLM, LM Studio, llama.cpp) — all stdlib-only HTTP clients
 - `ach/memory/` — memory store, lexical retrieval, consolidation
 - `ach/core/uncertainty.py` — self-consistency estimation and majority vote
 
@@ -215,6 +217,33 @@ efficiency gap is stable. Reproduce with:
 python -m experiments.v0_benchmark --engine ollama --model llama3.2:3b --tasks 4
 python -m experiments.v9_model_independence --models ollama:llama3.2:3b,ollama:gemma3:4b --tasks 4
 ```
+
+### External models (OpenAI-compatible endpoints)
+
+The Harness is model-agnostic: besides local Ollama it runs against any
+OpenAI-compatible `/chat/completions` endpoint through `OpenAICompatEngine`.
+The API key is read from the `OPENAI_API_KEY` environment variable (never
+hardcoded). Select a backend with the `openai:<model>` engine spec:
+
+```sh
+set OPENAI_API_KEY=sk-...   # Windows cmd; use export on sh
+
+# OpenAI proper
+python -m experiments.v0_benchmark --engine openai --model gpt-4o-mini
+
+# OpenRouter (hundreds of hosted models)
+python -m experiments.v0_benchmark --engine openai --model openai/gpt-4o-mini \n    --base-url https://openrouter.ai/api/v1
+
+# A local vLLM / LM Studio / llama.cpp server
+python -m experiments.v0_benchmark --engine openai --model llama-3.1-8b \n    --base-url http://localhost:8000/v1
+
+# Cross-model sweep mixing backends
+python -m experiments.v9_model_independence \n    --models ollama:llama3.2:3b,openai:gpt-4o-mini --tasks 4
+```
+
+The registry (`ach/inference/registry.py`) builds any backend from a spec
+string — `mock`, `ollama:<model>`, or `openai:<model>` — so swapping the
+engine never touches Harness code.
 
 ### Why silent mode only matches (not beats) the fixed pipeline
 

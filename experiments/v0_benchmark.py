@@ -25,6 +25,13 @@ Run offline with the deterministic mock engine:
 Or against a local Ollama model:
 
     python -m experiments.v0_benchmark --engine ollama --model llama3.2:3b
+
+Or against any OpenAI-compatible endpoint (OpenAI, OpenRouter, Groq, vLLM,
+LM Studio, llama.cpp server). The API key is read from OPENAI_API_KEY:
+
+    python -m experiments.v0_benchmark --engine openai --model gpt-4o-mini
+    python -m experiments.v0_benchmark --engine openai --model openai/gpt-4o-mini \
+        --base-url https://openrouter.ai/api/v1
 """
 
 from __future__ import annotations
@@ -40,6 +47,7 @@ from ach.core.uncertainty import SelfConsistencyEstimator
 from ach.inference.base import InferenceEngine
 from ach.inference.llm import OllamaEngine
 from ach.inference.mock import MockEngine
+from ach.inference.openai_compat import OpenAICompatEngine
 
 
 # Verifiable tasks: (goal, expected answer substring).
@@ -196,15 +204,32 @@ def build_engine(
         raise ValueError(f"unknown mock mode: {mock_mode}")
     if kind == "ollama":
         # Force JSON so the model complies with the decision protocol.
-        return OllamaEngine(model=model, base_url=base_url, response_format="json")
+        return OllamaEngine(
+            model=model,
+            base_url=base_url or "http://localhost:11434",
+            response_format="json",
+        )
+    if kind == "openai":
+        # Any OpenAI-compatible endpoint (OpenAI, OpenRouter, Groq, vLLM, ...).
+        # API key comes from the OPENAI_API_KEY environment variable.
+        return OpenAICompatEngine(
+            model=model,
+            base_url=base_url or "https://api.openai.com/v1",
+            response_format="json",
+        )
     raise ValueError(f"unknown engine kind: {kind}")
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="ACH v0 benchmark")
-    parser.add_argument("--engine", choices=["mock", "ollama"], default="mock")
+    parser.add_argument("--engine", choices=["mock", "ollama", "openai"], default="mock")
     parser.add_argument("--model", default="llama3.2:3b")
-    parser.add_argument("--base-url", default="http://localhost:11434")
+    parser.add_argument(
+        "--base-url",
+        default=None,
+        help="endpoint override (defaults: ollama http://localhost:11434, "
+        "openai https://api.openai.com/v1)",
+    )
     parser.add_argument("--budget", type=float, default=50.0)
     parser.add_argument("--tasks", type=int, default=len(TASKS))
     parser.add_argument(

@@ -38,9 +38,14 @@ def main() -> None:
     parser.add_argument(
         "--models",
         default="ollama:llama3.2:3b,ollama:gemma3:4b",
-        help="comma-separated engine specs (mock, ollama:<model>)",
+        help="comma-separated engine specs (mock, ollama:<model>, openai:<model>)",
     )
-    parser.add_argument("--base-url", default="http://localhost:11434")
+    parser.add_argument(
+        "--base-url",
+        default=None,
+        help="endpoint override for all backends (defaults: ollama "
+        "http://localhost:11434, openai https://api.openai.com/v1)",
+    )
     parser.add_argument("--budget", type=float, default=50.0)
     parser.add_argument("--tasks", type=int, default=len(TASKS))
     parser.add_argument("--threshold", type=float, default=0.5)
