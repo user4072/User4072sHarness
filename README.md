@@ -116,6 +116,7 @@ Each phase has a demonstration experiment under `experiments/`:
 | v7 (Phase 8) | Agent clusters coarse-grain into meta-agents | `python -m experiments.v7_coarse_grain --engine mock` |
 | v8 (Phase 9) | The Harness learns its own organization | `python -m experiments.v8_learning --engine mock` |
 | v9 (Phase 10) | Same Harness across multiple backends | `python -m experiments.v9_model_independence --models ollama:llama3.2:3b,ollama:gemma3:4b --tasks 4` |
+| v10 (§42) | The eight core hypotheses (H1–H8) as a pass/fail suite | `python -m experiments.v10_hypotheses` |
 
 `v0` also supports `--mock-mode silent` to simulate a protocol-ignoring model
 and force the self-consistency fallback. Policy knobs for that path:
