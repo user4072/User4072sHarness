@@ -55,9 +55,18 @@ def format_question(record: dict) -> str:
     )
 
 def _fetch_json(url: str) -> list[dict]:
+    """Fetch a JSON or JSON-lines file and return a list of records."""
     request = urllib.request.Request(url, headers={"User-Agent": "ach-benchmark/1.0"})
     with urllib.request.urlopen(request, timeout=300) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+        text = resp.read().decode("utf-8")
+    try:
+        parsed = json.loads(text)
+    except ValueError:
+        # The BFCL files are JSON-lines: one JSON object per line.
+        return [json.loads(line) for line in text.splitlines() if line.strip()]
+    if isinstance(parsed, dict):
+        return [parsed]
+    return parsed
 
 def _download(dest: Path) -> int:
     """Fetch questions and gold answers, join by id, write cache; return rows."""
