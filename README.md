@@ -106,6 +106,13 @@ Adaptive mechanisms (spec §59):
   self-manages: well-used procedural entries are promoted, low-importance
   episodes are summarized into one semantic entry, and low-value entries
   are forgotten (`ach/memory/architecture.py`, `apply_pressure`).
+- **Graph cellular automaton** (Section 39) — the runtime is a dynamic,
+  memory-augmented, resource-bounded graph computation: agents are cells,
+  the agent graph is the neighborhood, each step is a local update rule,
+  and rewiring makes the neighborhood adaptive. `ach/topology/cellular.py`
+  makes the framing executable: `synchronous_step` applies one CA
+  transition (every cell updates from the same frozen snapshot), and
+  `transition` composes one adaptive rewire with one synchronous step.
 
 ## Setup
 
@@ -145,6 +152,7 @@ Each phase has a demonstration experiment under `experiments/`:
 | v9 (Phase 10) | Same Harness across multiple backends | `python -m experiments.v9_model_independence --models ollama:llama3.2:3b,ollama:gemma3:4b --tasks 4` |
 | v10 (§42) | The eight core hypotheses (H1–H8) as a pass/fail suite | `python -m experiments.v10_hypotheses` |
 | v11 (§27) | Agent death: reaping stalled agents saves budget | `python -m experiments.v11_lifecycle` |
+| v12 (§39) | The runtime as an adaptive graph cellular automaton | `python -m experiments.v12_cellular` |
 
 `v0` also supports `--mock-mode silent` to simulate a protocol-ignoring model
 and force the self-consistency fallback. Policy knobs for that path:
