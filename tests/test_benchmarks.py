@@ -20,6 +20,7 @@ from experiments.benchmarks.bfcl import (
     score_tool_call,
 )
 from experiments.benchmarks.gsm8k import gold_from_solution, load_gsm8k
+from experiments.benchmarks.livebench import load_livebench, score_livebench
 from experiments.benchmarks.mmlu import format_question, load_mmlu
 from experiments.v13_external_benchmark import summarize
 
@@ -358,3 +359,103 @@ def test_summarize():
     assert summary["A: one-shot"]["avg_tokens"] == pytest.approx(20.0)
     assert summary["C: adaptive"]["accuracy"] == pytest.approx(1.0)
     assert summary["C: adaptive"]["efficiency"] == pytest.approx(2.0 / 2.4)
+
+# ---------------------------------------------------------------------------
+# LiveBench reasoning benchmark
+# ---------------------------------------------------------------------------
+
+def _lb_gold(task, answer):
+    return json.dumps({"task": task, "answer": answer})
+
+def test_score_livebench_spatial_bold():
+    gold = _lb_gold("spatial", "3")
+    answer = "Let me think step by step.\n\nThe answer is **3**."
+    assert score_livebench(answer, gold) == 1.0
+
+def test_score_livebench_spatial_wrong_number():
+    gold = _lb_gold("spatial", "3")
+    answer = "There are 2 cuts, so **4** pieces."
+    assert score_livebench(answer, gold) == 0.0
+
+def test_score_livebench_spatial_plain_number():
+    gold = _lb_gold("spatial", "3")
+    assert score_livebench("I count 3 pieces.", gold) == 1.0
+
+def test_score_livebench_web_of_lies():
+    gold = _lb_gold("web_of_lies_v2", "no, yes, yes")
+    answer = "Reasoning here.\n\n**no, yes, yes**"
+    assert score_livebench(answer, gold) == 1.0
+    # Wrong sequence.
+    assert score_livebench("**yes, yes, yes**", gold) == 0.0
+    # Extra leading yes/no words: the last three count.
+    assert score_livebench("Does X lie? yes. So: **no, yes, yes**", gold) == 1.0
+    # Too few words.
+    assert score_livebench("**no, yes**", gold) == 0.0
+
+def test_score_livebench_zebra_solution_tag():
+    gold = _lb_gold("zebra_puzzle", "1, filmmaking, police-officer, journalist")
+    answer = "Step by step... <solution>1, filmmaking, police-officer, journalist</solution>"
+    assert score_livebench(answer, gold) == 1.0
+
+def test_score_livebench_zebra_wrong_token():
+    gold = _lb_gold("zebra_puzzle", "1, filmmaking, police-officer, journalist")
+    answer = "<solution>2, filmmaking, police-officer, journalist</solution>"
+    assert score_livebench(answer, gold) == 0.0
+
+def test_score_livebench_zebra_last_comma_line():
+    gold = _lb_gold("zebra_puzzle", "1, filmmaking")
+    answer = "Position 1 likes filmmaking.\n1, filmmaking"
+    assert score_livebench(answer, gold) == 1.0
+
+def test_score_livebench_case_insensitive():
+    gold = _lb_gold("zebra_puzzle", "1, Filmmaking")
+    answer = "<solution>1, FILMMAKING</solution>"
+    assert score_livebench(answer, gold) == 1.0
+
+def test_score_livebench_bad_gold():
+    assert score_livebench("**3**", "not json") == 0.0
+
+def _livebench_fixture(tmp_path, rows):
+    fixture = tmp_path / "livebench.jsonl"
+    fixture.write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
+    return fixture
+
+def test_load_livebench_from_fixture(tmp_path):
+    fixture = _livebench_fixture(
+        tmp_path,
+        [
+            {"question_id": "abc123def456abc123def456", "task": "spatial", "turns": ["Q1"], "ground_truth": "3"},
+            {"question_id": "zzz999", "task": "web_of_lies_v2", "turns": ["Q2"], "ground_truth": "no, yes"},
+        ],
+    )
+    tasks = load_livebench(cache_path=str(fixture), download=False)
+    assert [t.task_id for t in tasks] == ["livebench-abc123def456abc1", "livebench-zzz999"]
+    assert json.loads(tasks[0].gold) == {"task": "spatial", "answer": "3"}
+    assert tasks[1].question == "Q2"
+
+def test_load_livebench_task_filter(tmp_path):
+    fixture = _livebench_fixture(
+        tmp_path,
+        [
+            {"question_id": "a", "task": "spatial", "turns": ["Q1"], "ground_truth": "3"},
+            {"question_id": "b", "task": "zebra_puzzle", "turns": ["Q2"], "ground_truth": "1"},
+        ],
+    )
+    tasks = load_livebench(cache_path=str(fixture), download=False, tasks=["zebra_puzzle"])
+    assert len(tasks) == 1
+    assert json.loads(tasks[0].gold)["task"] == "zebra_puzzle"
+
+def test_load_livebench_limit(tmp_path):
+    fixture = _livebench_fixture(
+        tmp_path,
+        [
+            {"question_id": str(i), "task": "spatial", "turns": [f"Q{i}"], "ground_truth": "1"}
+            for i in range(5)
+        ],
+    )
+    tasks = load_livebench(limit=2, cache_path=str(fixture), download=False)
+    assert len(tasks) == 2
+
+def test_load_livebench_missing_cache_no_download(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        load_livebench(cache_path=str(tmp_path / "nope.jsonl"), download=False)

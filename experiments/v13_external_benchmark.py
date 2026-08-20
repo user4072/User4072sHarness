@@ -55,6 +55,7 @@ from ach.inference.openai_compat import OpenAICompatEngine
 from experiments.benchmarks import BenchmarkTask, score_choice, score_numeric
 from experiments.benchmarks.bfcl import load_bfcl, score_tool_call
 from experiments.benchmarks.gsm8k import load_gsm8k
+from experiments.benchmarks.livebench import load_livebench, score_livebench
 from experiments.benchmarks.mmlu import load_mmlu
 from experiments.benchmarks.report import paired_analysis, render_markdown
 
@@ -74,6 +75,11 @@ BENCHMARK_CONFIG = {
             ' {"name": "<function name>", "arguments": {"<param>": <value>}}.'
         ),
         "score": score_tool_call,
+    },
+    "livebench": {
+        # LiveBench prompts already state the required answer format.
+        "prompt_suffix": "",
+        "score": score_livebench,
     },
 }
 
@@ -182,7 +188,9 @@ def main() -> None:
         help="environment variable holding the API key (default OPENAI_API_KEY)",
     )
     parser.add_argument(
-        "--benchmark", choices=["gsm8k", "mmlu", "bfcl"], default="gsm8k"
+        "--benchmark",
+        choices=["gsm8k", "mmlu", "bfcl", "livebench"],
+        default="gsm8k",
     )
     parser.add_argument(
         "--limit",
@@ -207,7 +215,8 @@ def main() -> None:
     parser.add_argument(
         "--subjects",
         default=None,
-        help="MMLU only: comma-separated subject names to restrict to",
+        help="comma-separated names to restrict to "
+        "(MMLU subjects, LiveBench tasks such as spatial,web_of_lies_v2,zebra_puzzle)",
     )
     parser.add_argument(
         "--reasoning-uncertainty",
@@ -265,6 +274,14 @@ def main() -> None:
     elif args.benchmark == "bfcl":
         cache = args.cache_path or os.path.join("data", "bfcl_v3_simple.jsonl")
         tasks = load_bfcl(limit=args.limit, cache_path=cache)
+    elif args.benchmark == "livebench":
+        cache = args.cache_path or os.path.join("data", "livebench_reasoning.jsonl")
+        task_filter = (
+            [s.strip() for s in args.subjects.split(",") if s.strip()]
+            if args.subjects
+            else None
+        )
+        tasks = load_livebench(limit=args.limit, cache_path=cache, tasks=task_filter)
     else:  # pragma: no cover - argparse restricts the choice
         raise ValueError(f"unknown benchmark: {args.benchmark}")
 
