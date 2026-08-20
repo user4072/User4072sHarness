@@ -47,8 +47,11 @@ Adaptive mechanisms (spec §59):
   (non-unanimous consensus, narrow ensemble majorities) are verified by a
   critic before adoption.
 - **Dynamic topology** — similarity edges form and prune from live agent
-  state; random shortcuts explore; critic corrections broadcast to graph
-  neighbors. Rewiring is incremental: a pair is re-evaluated only when an
+  state; exploratory shortcuts (Section 10) keep the population from
+  collapsing into echo chambers — the shortcut source is pluggable:
+  `random` (default), `uncertainty` (the most uncertain agent gains a
+  channel), or `novelty` (the rarest answer does); critic corrections
+  broadcast to graph neighbors. Rewiring is incremental: a pair is re-evaluated only when an
   endpoint's goal or latest decision changed, so steady-state cost is
   O(n + E) instead of O(n^2). Communication is priced (Section 29): each broadcast spends
   `communication_cost` budget and accrues information value

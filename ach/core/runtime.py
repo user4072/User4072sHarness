@@ -21,7 +21,7 @@ from ach.scheduling.scheduler import Scheduler
 from ach.inference.base import InferenceEngine
 from ach.topology.coarse_graining import CoarseGrainer
 from ach.topology.graph import AgentGraph
-from ach.topology.manager import TopologyManager
+from ach.topology.manager import ShortcutSource, TopologyManager
 from ach.topology.routing import Router
 
 
@@ -182,6 +182,7 @@ class Runtime:
         similarity_threshold: float = 0.3,
         shortcut_probability: float = 0.05,
         topology_seed: int = 0,
+        shortcut: ShortcutSource | str = "random",
         lifecycle: LifecyclePolicy | None = None,
     ):
         self.engine = engine
@@ -232,6 +233,7 @@ class Runtime:
                 similarity_threshold=similarity_threshold,
                 shortcut_probability=shortcut_probability,
                 seed=topology_seed,
+                shortcut=shortcut,
             )
         self._rewire_counter = 0
         self._rewires = 0

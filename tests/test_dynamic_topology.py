@@ -2,12 +2,21 @@
 
 from __future__ import annotations
 
+import random
+
+import pytest
+
 from ach.core.agent import Agent, parse_decision
 from ach.core.runtime import Runtime
 from ach.core.task import make_task
+from ach.core.types import Decision, DecisionKind
 from ach.inference.mock import MockEngine
 from ach.topology.graph import AgentGraph
-from ach.topology.manager import TopologyManager
+from ach.topology.manager import (
+    TopologyManager,
+    novelty_shortcut,
+    uncertainty_shortcut,
+)
 
 
 def _agent(agent_id: str, goal: str) -> Agent:
@@ -90,6 +99,95 @@ def test_shortcut_adds_random_edge():
     shortcuts = [c for c in changes if c[0] == "shortcut"]
     assert len(shortcuts) == 1
     assert graph.edge_count() == 1
+
+
+def _answered(agent_id: str, goal: str, answer: str | None = None) -> Agent:
+    agent = _agent(agent_id, goal)
+    if answer is not None:
+        agent.history.append(Decision(kind=DecisionKind.ANSWER, content=answer))
+    return agent
+
+
+def test_uncertainty_shortcut_targets_most_uncertain_agent():
+    agents = {
+        "a": _agent("a", "goal a"),
+        "b": _agent("b", "goal b"),
+        "c": _agent("c", "goal c"),
+    }
+    agents["a"].state["uncertainty"] = 0.1
+    agents["b"].state["uncertainty"] = 0.9
+    agents["c"].state["uncertainty"] = 0.2
+    ids = sorted(agents)
+    for seed in range(10):
+        pair = uncertainty_shortcut(ids, agents, random.Random(seed))
+        assert pair is not None and "b" in pair
+
+
+def test_uncertainty_shortcut_falls_back_without_signal():
+    agents = {"a": _agent("a", "goal a"), "b": _agent("b", "goal b")}
+    pair = uncertainty_shortcut(sorted(agents), agents, random.Random(0))
+    assert pair is not None and set(pair) == {"a", "b"}
+
+
+def test_novelty_shortcut_targets_rarest_answer():
+    agents = {
+        "a": _answered("a", "goal a", "42"),
+        "b": _answered("b", "goal b", "42"),
+        "c": _answered("c", "goal c", "37"),
+    }
+    ids = sorted(agents)
+    for seed in range(10):
+        pair = novelty_shortcut(ids, agents, random.Random(seed))
+        assert pair is not None and "c" in pair
+
+
+def test_novelty_shortcut_falls_back_without_answers():
+    agents = {"a": _agent("a", "goal a"), "b": _agent("b", "goal b")}
+    pair = novelty_shortcut(sorted(agents), agents, random.Random(0))
+    assert pair is not None and set(pair) == {"a", "b"}
+
+
+def test_manager_uses_pluggable_shortcut_source():
+    graph = AgentGraph()
+    manager = TopologyManager(
+        graph,
+        similarity_threshold=0.99,
+        shortcut_probability=1.0,
+        seed=1,
+        shortcut="uncertainty",
+    )
+    agents = {
+        "a": _agent("a", "alpha one"),
+        "b": _agent("b", "beta two"),
+        "c": _agent("c", "gamma three"),
+    }
+    agents["c"].state["uncertainty"] = 0.95
+    for agent in agents.values():
+        graph.add_node(agent.id)
+
+    changes = manager.rewire(agents)
+
+    shortcuts = [c for c in changes if c[0] == "shortcut"]
+    assert len(shortcuts) == 1
+    assert "c" in shortcuts[0]
+
+
+def test_unknown_shortcut_name_rejected():
+    with pytest.raises(ValueError, match="unknown shortcut source"):
+        TopologyManager(AgentGraph(), shortcut="goal-driven")
+
+
+def test_runtime_accepts_named_shortcut_source():
+    engine = MockEngine(fixed_cost=1.0, seed=42)
+    runtime = Runtime(
+        engine,
+        budget=10.0,
+        rewire_every=1,
+        shortcut_probability=1.0,
+        shortcut="novelty",
+    )
+    outcome = runtime.run(make_task("What is 2 + 2?", budget=10.0), max_steps=5)
+    assert outcome["task_state"] == "COMPLETED"
 
 
 def test_diversity_measures_distinct_answers():
