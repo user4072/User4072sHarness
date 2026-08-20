@@ -14,6 +14,11 @@ from experiments.benchmarks import (
     score_choice,
     score_numeric,
 )
+from experiments.benchmarks.bfcl import (
+    format_question as bfcl_format_question,
+    load_bfcl,
+    score_tool_call,
+)
 from experiments.benchmarks.gsm8k import gold_from_solution, load_gsm8k
 from experiments.benchmarks.mmlu import format_question, load_mmlu
 from experiments.v13_external_benchmark import summarize
@@ -131,6 +136,167 @@ def test_load_mmlu_limit(tmp_path):
 def test_load_mmlu_missing_cache_no_download(tmp_path):
     with pytest.raises(FileNotFoundError):
         load_mmlu(cache_path=str(tmp_path / "nope.jsonl"), download=False)
+
+# ---------------------------------------------------------------------------
+# BFCL function-calling benchmark
+# ---------------------------------------------------------------------------
+
+def test_score_tool_call_exact():
+    gold = json.dumps([{"get_weather": {"city": ["Paris"]}}])
+    answer = '{"name": "get_weather", "arguments": {"city": "Paris"}}'
+    assert score_tool_call(answer, gold) == 1.0
+
+def test_score_tool_call_wrong_name():
+    gold = json.dumps([{"get_weather": {"city": ["Paris"]}}])
+    answer = '{"name": "weather", "arguments": {"city": "Paris"}}'
+    assert score_tool_call(answer, gold) == 0.0
+
+def test_score_tool_call_wrong_value():
+    gold = json.dumps([{"get_weather": {"city": ["Paris"]}}])
+    answer = '{"name": "get_weather", "arguments": {"city": "London"}}'
+    assert score_tool_call(answer, gold) == 0.0
+
+def test_score_tool_call_extra_argument():
+    gold = json.dumps([{"get_weather": {"city": ["Paris"]}}])
+    answer = '{"name": "get_weather", "arguments": {"city": "Paris", "units": "metric"}}'
+    assert score_tool_call(answer, gold) == 0.0
+
+def test_score_tool_call_missing_required_argument():
+    gold = json.dumps([{"search": {"query": ["cats"], "limit": [10]}}])
+    answer = '{"name": "search", "arguments": {"query": "cats"}}'
+    assert score_tool_call(answer, gold) == 0.0
+
+def test_score_tool_call_optional_param_omitted():
+    gold = json.dumps([{"search": {"query": ["cats"], "limit": ["", 10]}}])
+    answer = '{"name": "search", "arguments": {"query": "cats"}}'
+    assert score_tool_call(answer, gold) == 1.0
+
+def test_score_tool_call_optional_param_provided():
+    gold = json.dumps([{"search": {"query": ["cats"], "limit": ["", 10]}}])
+    assert score_tool_call(
+        '{"name": "search", "arguments": {"query": "cats", "limit": 10}}', gold
+    ) == 1.0
+    assert score_tool_call(
+        '{"name": "search", "arguments": {"query": "cats", "limit": 5}}', gold
+    ) == 0.0
+
+def test_score_tool_call_type_coercion():
+    gold = json.dumps([{"page": {"index": [3]}}])
+    assert score_tool_call('{"name": "page", "arguments": {"index": "3"}}', gold) == 1.0
+    assert score_tool_call('{"name": "page", "arguments": {"index": 3.0}}', gold) == 1.0
+    reverse = json.dumps([{"page": {"index": ["3"]}}])
+    assert score_tool_call('{"name": "page", "arguments": {"index": 3}}', reverse) == 1.0
+
+def test_score_tool_call_bool_strict():
+    gold = json.dumps([{"toggle": {"on": [True]}}])
+    assert score_tool_call('{"name": "toggle", "arguments": {"on": true}}', gold) == 1.0
+    assert score_tool_call('{"name": "toggle", "arguments": {"on": "true"}}', gold) == 0.0
+    assert score_tool_call('{"name": "toggle", "arguments": {"on": 1}}', gold) == 0.0
+
+def test_score_tool_call_any_of():
+    gold = json.dumps(
+        [{"a": {"x": [1]}}, {"math.factorial": {"n": [5]}}]
+    )
+    answer = '{"name": "math.factorial", "arguments": {"n": 5}}'
+    assert score_tool_call(answer, gold) == 1.0
+
+def test_score_tool_call_no_args_function():
+    gold = json.dumps([{"get_time": {}}])
+    assert score_tool_call('{"name": "get_time", "arguments": {}}', gold) == 1.0
+    assert score_tool_call('{"name": "get_time"}', gold) == 1.0
+
+def test_score_tool_call_tolerant_parsing():
+    gold = json.dumps([{"get_weather": {"city": ["Paris"]}}])
+    # Alternate key names.
+    assert score_tool_call('{"tool": "get_weather", "args": {"city": "Paris"}}', gold) == 1.0
+    # Protocol wrapper (harness decision content shape).
+    wrapped = json.dumps(
+        {"action": "ANSWER", "content": {"name": "get_weather", "arguments": {"city": "Paris"}}}
+    )
+    assert score_tool_call(wrapped, gold) == 1.0
+    # Wrapper whose content is a JSON string.
+    wrapped_str = json.dumps(
+        {"action": "ANSWER", "content": '{"name": "get_weather", "arguments": {"city": "Paris"}}'}
+    )
+    assert score_tool_call(wrapped_str, gold) == 1.0
+    # JSON embedded in prose.
+    prose = 'Sure! The call is {"name": "get_weather", "arguments": {"city": "Paris"}}.'
+    assert score_tool_call(prose, gold) == 1.0
+    # A list of calls scores the first.
+    listed = '[{"name": "get_weather", "arguments": {"city": "Paris"}}]'
+    assert score_tool_call(listed, gold) == 1.0
+    # Garbage scores zero.
+    assert score_tool_call("I cannot call functions.", gold) == 0.0
+    assert score_tool_call("", gold) == 0.0
+
+def test_bfcl_format_question():
+    record = {
+        "id": "simple_0",
+        "function": [
+            {
+                "name": "get_weather",
+                "description": "Get weather",
+                "parameters": {
+                    "type": "dict",
+                    "properties": {"city": {"type": "string"}},
+                    "required": ["city"],
+                },
+            }
+        ],
+        "question": [[{"role": "user", "content": "What is the weather in Paris?"}]],
+    }
+    text = bfcl_format_question(record)
+    assert "get_weather" in text
+    assert "What is the weather in Paris?" in text
+    assert "User request:" in text
+
+def _bfcl_fixture(tmp_path, rows):
+    fixture = tmp_path / "bfcl.jsonl"
+    fixture.write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
+    return fixture
+
+def test_load_bfcl_from_fixture(tmp_path):
+    fixture = _bfcl_fixture(
+        tmp_path,
+        [
+            {
+                "id": "simple_0",
+                "function": [{"name": "f", "parameters": {}}],
+                "question": [[{"role": "user", "content": "Call f."}]],
+                "ground_truth": [{"f": {}}],
+            },
+            {
+                "id": "simple_1",
+                "function": [{"name": "g", "parameters": {}}],
+                "question": [[{"role": "user", "content": "Call g."}]],
+                "ground_truth": [{"g": {"x": [1]}}],
+            },
+        ],
+    )
+    tasks = load_bfcl(cache_path=str(fixture), download=False)
+    assert [t.task_id for t in tasks] == ["simple_0", "simple_1"]
+    assert json.loads(tasks[1].gold) == [{"g": {"x": [1]}}]
+    assert "Call f." in tasks[0].question
+
+def test_load_bfcl_limit(tmp_path):
+    fixture = _bfcl_fixture(
+        tmp_path,
+        [
+            {
+                "id": f"simple_{i}",
+                "function": [],
+                "question": [[{"role": "user", "content": f"Q{i}"}]],
+                "ground_truth": [],
+            }
+            for i in range(5)
+        ],
+    )
+    tasks = load_bfcl(limit=2, cache_path=str(fixture), download=False)
+    assert len(tasks) == 2
+
+def test_load_bfcl_missing_cache_no_download(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        load_bfcl(cache_path=str(tmp_path / "nope.jsonl"), download=False)
 
 
 def test_gold_from_solution():

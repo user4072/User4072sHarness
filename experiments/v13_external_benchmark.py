@@ -53,6 +53,7 @@ from ach.inference.base import InferenceEngine
 from ach.inference.llm import OllamaEngine
 from ach.inference.openai_compat import OpenAICompatEngine
 from experiments.benchmarks import BenchmarkTask, score_choice, score_numeric
+from experiments.benchmarks.bfcl import load_bfcl, score_tool_call
 from experiments.benchmarks.gsm8k import load_gsm8k
 from experiments.benchmarks.mmlu import load_mmlu
 from experiments.benchmarks.report import paired_analysis, render_markdown
@@ -66,6 +67,13 @@ BENCHMARK_CONFIG = {
     "mmlu": {
         "prompt_suffix": " Answer with just the letter of the correct choice.",
         "score": score_choice,
+    },
+    "bfcl": {
+        "prompt_suffix": (
+            " Respond with the single function call as JSON:"
+            ' {"name": "<function name>", "arguments": {"<param>": <value>}}.'
+        ),
+        "score": score_tool_call,
     },
 }
 
@@ -173,12 +181,15 @@ def main() -> None:
         default="OPENAI_API_KEY",
         help="environment variable holding the API key (default OPENAI_API_KEY)",
     )
-    parser.add_argument("--benchmark", choices=["gsm8k", "mmlu"], default="gsm8k")
+    parser.add_argument(
+        "--benchmark", choices=["gsm8k", "mmlu", "bfcl"], default="gsm8k"
+    )
     parser.add_argument(
         "--limit",
         type=int,
         default=25,
-        help="number of benchmark tasks to run (default 25; GSM8K has 1319)",
+        help="number of benchmark tasks to run "
+        "(default 25; GSM8K has 1319, BFCL simple has 400)",
     )
     parser.add_argument("--budget", type=float, default=50.0)
     parser.add_argument("--threshold", type=float, default=0.5)
@@ -251,6 +262,9 @@ def main() -> None:
             else None
         )
         tasks = load_mmlu(limit=args.limit, cache_path=cache, subjects=subjects)
+    elif args.benchmark == "bfcl":
+        cache = args.cache_path or os.path.join("data", "bfcl_v3_simple.jsonl")
+        tasks = load_bfcl(limit=args.limit, cache_path=cache)
     else:  # pragma: no cover - argparse restricts the choice
         raise ValueError(f"unknown benchmark: {args.benchmark}")
 
