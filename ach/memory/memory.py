@@ -18,6 +18,8 @@ class MemoryStore:
 
     def __init__(self) -> None:
         self._entries: dict[str, MemoryEntry] = {}
+        # Monotonic counter: len-based ids collide after removals.
+        self._counter = itertools.count(1)
 
     def add(
         self,
@@ -28,7 +30,7 @@ class MemoryStore:
         entry_id: str | None = None,
     ) -> MemoryEntry:
         entry = MemoryEntry(
-            id=entry_id or f"m{len(self._entries) + 1:04d}",
+            id=entry_id or f"m{next(self._counter):04d}",
             content=content,
             kind=kind,
             importance=importance,

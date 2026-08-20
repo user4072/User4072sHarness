@@ -99,6 +99,13 @@ Adaptive mechanisms (spec §59):
   CALL_MODEL, CREATE_SKILL, EXECUTE_SKILL, TERMINATE) as a small virtual
   machine the agents and the runtime share (`ach/core/instruction_set.py`);
   CALL_TOOL is declared but unsupported until a tool subsystem exists.
+- **Memory architecture** (Sections 12-13) — memory is typed, not a
+  single buffer: five kinds (episodic, semantic, procedural, task,
+  structural). Each agent sees an agent-scoped `MemoryView` projection
+  with relevance-filtered retrieval. Under memory pressure the store
+  self-manages: well-used procedural entries are promoted, low-importance
+  episodes are summarized into one semantic entry, and low-value entries
+  are forgotten (`ach/memory/architecture.py`, `apply_pressure`).
 
 ## Setup
 
