@@ -26,3 +26,7 @@ Thumbs.db
 # Experiment artifacts
 experiments/results/
 *.log
+
+# Benchmark caches and run artifacts
+data/
+results/

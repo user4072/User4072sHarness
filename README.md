@@ -155,6 +155,7 @@ Each phase has a demonstration experiment under `experiments/`:
 | v10 (§42) | The eight core hypotheses (H1–H8) as a pass/fail suite | `python -m experiments.v10_hypotheses` |
 | v11 (§27) | Agent death: reaping stalled agents saves budget | `python -m experiments.v11_lifecycle` |
 | v12 (§39) | The runtime as an adaptive graph cellular automaton | `python -m experiments.v12_cellular` |
+| v13 (external) | Real benchmarks (GSM8K) against any external model API | `python -m experiments.v13_external_benchmark --model gpt-4o-mini --limit 25` |
 
 `v0` also supports `--mock-mode silent` to simulate a protocol-ignoring model
 and force the self-consistency fallback. Policy knobs for that path:
@@ -232,18 +233,67 @@ set OPENAI_API_KEY=sk-...   # Windows cmd; use export on sh
 python -m experiments.v0_benchmark --engine openai --model gpt-4o-mini
 
 # OpenRouter (hundreds of hosted models)
-python -m experiments.v0_benchmark --engine openai --model openai/gpt-4o-mini \n    --base-url https://openrouter.ai/api/v1
+python -m experiments.v0_benchmark --engine openai --model openai/gpt-4o-mini \
+    --base-url https://openrouter.ai/api/v1
 
 # A local vLLM / LM Studio / llama.cpp server
-python -m experiments.v0_benchmark --engine openai --model llama-3.1-8b \n    --base-url http://localhost:8000/v1
+python -m experiments.v0_benchmark --engine openai --model llama-3.1-8b \
+    --base-url http://localhost:8000/v1
 
 # Cross-model sweep mixing backends
-python -m experiments.v9_model_independence \n    --models ollama:llama3.2:3b,openai:gpt-4o-mini --tasks 4
+python -m experiments.v9_model_independence \
+    --models ollama:llama3.2:3b,openai:gpt-4o-mini --tasks 4
 ```
 
 The registry (`ach/inference/registry.py`) builds any backend from a spec
 string — `mock`, `ollama:<model>`, or `openai:<model>` — so swapping the
 engine never touches Harness code.
+
+### Real benchmarks (GSM8K) against external APIs
+
+`experiments.v13_external_benchmark` validates the Harness on a real,
+externally scored benchmark instead of the toy arithmetic tasks. It runs
+the GSM8K test split (1,319 grade-school word problems; the dataset is
+downloaded once and cached under `data/`) through any OpenAI-compatible
+endpoint and compares one-shot vs the adaptive Harness using the standard
+GSM8K scoring convention (last number produced, compared numerically).
+
+```sh
+set OPENAI_API_KEY=sk-...   # Windows cmd; use export on sh
+
+# 25 GSM8K problems on OpenAI (a few cents)
+python -m experiments.v13_external_benchmark --model gpt-4o-mini --limit 25
+
+# Same suite on OpenRouter, including the always-verify baseline B
+python -m experiments.v13_external_benchmark --model openai/gpt-4o-mini \
+    --base-url https://openrouter.ai/api/v1 --limit 25 --include-fixed
+```
+
+Local models work too, with no API key (`--engine ollama` talks to the
+Ollama server; any OpenAI-compatible local server works via `--base-url`):
+
+```sh
+python -m experiments.v13_external_benchmark --engine ollama \
+    --model llama3.2:3b --limit 10
+```
+
+Each run prints an accuracy/cost/efficiency table per baseline and saves
+two artifacts under `results/` (git-ignored): the full per-task JSON and a
+Markdown report. The report includes a paired analysis against one-shot —
+per task, did the Harness *repair* a one-shot error or *break* a one-shot
+success — which is the direct evidence for (or against) a harness
+advantage on that model. The
+benchmark loaders live in `experiments/benchmarks/` and are deliberately
+small: a loader returns `(question, gold)` tasks, so adding another suite
+(MMLU-style multiple choice, LiveBench, ...) is one new loader module.
+
+Notes on hosted leaderboards: artificialanalysis.ai and LiveBench publish
+*rankings*, not a scoring API you can call — to appear there you must run
+their own harnesses. The practical equivalent is what v13 does: run a
+published benchmark (GSM8K today) through the same API those sites use
+and score it with their published convention. LiveBench's dataset is
+gated on Hugging Face (requires agreeing to its terms and an `HF_TOKEN`);
+a loader for it can be added alongside `gsm8k.py` once access is granted.
 
 ### Why silent mode only matches (not beats) the fixed pipeline
 

@@ -1,0 +1,292 @@
+"""Phase 13 experiment: validate the Harness on a real benchmark via an
+external model API.
+
+Runs the GSM8K test split (or a subset of it) against any hosted or
+self-served model and compares:
+
+    A: one-shot   — a single raw completion, scored by last-number match
+    B: fixed      — (optional, --include-fixed) verify every answer with a
+                    critic, regardless of uncertainty
+    C: adaptive   — the Harness: uncertainty-gated critics/ensembles,
+                    self-consistency probes, budget accounting
+
+Scoring is the standard GSM8K convention: the model's answer is the last
+number it produced, compared numerically to the gold answer.
+
+Backends: ``--engine openai`` (default) talks to any OpenAI-compatible
+endpoint with the API key read from an environment variable (OPENAI_API_KEY
+by default, never hardcoded); ``--engine ollama`` talks to a local Ollama
+server and needs no key. Examples:
+
+    # OpenAI
+    python -m experiments.v13_external_benchmark --model gpt-4o-mini --limit 25
+
+    # OpenRouter
+    python -m experiments.v13_external_benchmark --model openai/gpt-4o-mini \
+        --base-url https://openrouter.ai/api/v1 --limit 25
+
+    # A local vLLM / LM Studio / llama.cpp server (no key needed there:
+    # set the named variable to any non-empty value)
+    python -m experiments.v13_external_benchmark --model llama-3.1-8b \
+        --base-url http://localhost:8000/v1 --limit 25
+
+    # Local Ollama (no API key)
+    python -m experiments.v13_external_benchmark --engine ollama \
+        --model llama3.2:3b --limit 10
+
+Each run saves JSON plus a Markdown report (summary table, paired
+repair/break analysis vs one-shot, per-task detail) to ``results/``.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import time
+from pathlib import Path
+
+from ach.core.runtime import AdaptivePolicy, Runtime
+from ach.core.task import make_task
+from ach.core.uncertainty import SelfConsistencyEstimator
+from ach.inference.base import InferenceEngine
+from ach.inference.llm import OllamaEngine
+from ach.inference.openai_compat import OpenAICompatEngine
+from experiments.benchmarks import BenchmarkTask, score_numeric
+from experiments.benchmarks.gsm8k import load_gsm8k
+from experiments.benchmarks.report import paired_analysis, render_markdown
+
+PROMPT_SUFFIX = " Answer with just the final number."
+
+
+def run_one_shot(engine: InferenceEngine, task: BenchmarkTask) -> dict:
+    result = engine.infer(task.question + PROMPT_SUFFIX)
+    return {
+        "baseline": "A: one-shot",
+        "answer": result.text.strip(),
+        "quality": score_numeric(result.text, task.gold),
+        "cost": result.stats.cost,
+        "tokens": result.stats.total_tokens,
+        "latency_ms": result.stats.latency_ms,
+        "steps": 1,
+        "critics": 0,
+        "resamples": 0,
+    }
+
+
+def run_harness(
+    engine: InferenceEngine,
+    task: BenchmarkTask,
+    *,
+    name: str,
+    policy: AdaptivePolicy | None,
+    budget: float,
+) -> dict:
+    runtime = Runtime(engine, budget=budget, policy=policy)
+    started = time.perf_counter()
+    outcome = runtime.run(make_task(task.question + PROMPT_SUFFIX, budget=budget), max_steps=20)
+    latency_ms = (time.perf_counter() - started) * 1000.0
+    answer = (outcome.get("answer") or "").strip()
+    return {
+        "baseline": name,
+        "answer": answer,
+        "quality": score_numeric(answer, task.gold),
+        "cost": outcome.get("budget_spent", 0.0),
+        "tokens": outcome.get("total_tokens", 0),
+        "latency_ms": latency_ms,
+        "steps": outcome.get("steps", 0),
+        "critics": outcome.get("critics_spawned", 0),
+        "resamples": outcome.get("resamples", 0),
+        "task_state": outcome.get("task_state"),
+    }
+
+
+def summarize(rows: list[dict]) -> dict[str, dict[str, float]]:
+    summary: dict[str, dict[str, float]] = {}
+    for name in sorted({row["baseline"] for row in rows}):
+        subset = [row for row in rows if row["baseline"] == name]
+        n = len(subset)
+        quality = sum(row["quality"] for row in subset)
+        cost = sum(row["cost"] for row in subset)
+        summary[name] = {
+            "tasks": n,
+            "accuracy": quality / n if n else 0.0,
+            "solved": quality,
+            "total_cost": cost,
+            "avg_cost": cost / n if n else 0.0,
+            "avg_tokens": sum(row["tokens"] for row in subset) / n if n else 0.0,
+            "efficiency": quality / cost if cost > 0 else float("inf"),
+        }
+    return summary
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="ACH vs real benchmarks through an external model API"
+    )
+    parser.add_argument("--model", required=True, help="model name on the endpoint")
+    parser.add_argument(
+        "--engine",
+        choices=["openai", "ollama"],
+        default="openai",
+        help="backend kind: any OpenAI-compatible endpoint, or a local Ollama server",
+    )
+    parser.add_argument(
+        "--base-url",
+        default=None,
+        help="endpoint override (defaults: openai https://api.openai.com/v1, "
+        "ollama http://localhost:11434)",
+    )
+    parser.add_argument(
+        "--api-key-env",
+        default="OPENAI_API_KEY",
+        help="environment variable holding the API key (default OPENAI_API_KEY)",
+    )
+    parser.add_argument("--benchmark", choices=["gsm8k"], default="gsm8k")
+    parser.add_argument(
+        "--limit",
+        type=int,
+        default=25,
+        help="number of benchmark tasks to run (default 25; GSM8K has 1319)",
+    )
+    parser.add_argument("--budget", type=float, default=50.0)
+    parser.add_argument("--threshold", type=float, default=0.5)
+    parser.add_argument("--samples", type=int, default=3)
+    parser.add_argument(
+        "--include-fixed",
+        action="store_true",
+        help="also run the always-verify fixed pipeline (doubles API spend)",
+    )
+    parser.add_argument(
+        "--cache-path",
+        default=None,
+        help="benchmark cache file (default data/<benchmark>_test.jsonl)",
+    )
+    args = parser.parse_args()
+
+    if args.benchmark == "gsm8k":
+        cache = args.cache_path or os.path.join("data", "gsm8k_test.jsonl")
+        tasks = load_gsm8k(limit=args.limit, cache_path=cache)
+    else:  # pragma: no cover - argparse restricts the choice
+        raise ValueError(f"unknown benchmark: {args.benchmark}")
+
+    if args.engine == "openai":
+        engine = OpenAICompatEngine(
+            model=args.model,
+            base_url=args.base_url or "https://api.openai.com/v1",
+            env_var=args.api_key_env,
+            response_format="json",
+        )
+    else:
+        engine = OllamaEngine(
+            model=args.model,
+            base_url=args.base_url or "http://localhost:11434",
+            response_format="json",
+        )
+    estimator = SelfConsistencyEstimator(samples=args.samples)
+    fixed_policy = AdaptivePolicy(always_spawn=True)
+    adaptive_policy = AdaptivePolicy(
+        uncertainty_threshold=args.threshold, estimator=estimator
+    )
+
+    print(
+        f"Benchmark: {args.benchmark} ({len(tasks)} tasks)  |  model: {args.model}  |  "
+        f"engine: {engine.name}  |  endpoint: {engine.base_url}  |  "
+        f"budget/task: {args.budget}"
+    )
+    print("=" * 100)
+
+    rows: list[dict] = []
+    started = time.perf_counter()
+    try:
+        for index, task in enumerate(tasks, start=1):
+            print(f"\n[{index}/{len(tasks)}] {task.question[:70]}...  (gold {task.gold})")
+            a = run_one_shot(engine, task)
+            runs = [a]
+            if args.include_fixed:
+                runs.append(
+                    run_harness(
+                        engine, task, name="B: fixed", policy=fixed_policy, budget=args.budget
+                    )
+                )
+            runs.append(
+                run_harness(
+                    engine,
+                    task,
+                    name="C: adaptive",
+                    policy=adaptive_policy,
+                    budget=args.budget,
+                )
+            )
+            for row in runs:
+                row["task_id"] = task.task_id
+                row["gold"] = task.gold
+                rows.append(row)
+                print(
+                    f"  {row['baseline']:<12} q={row['quality']:.0f} "
+                    f"cost={row['cost']:6.2f} tokens={row['tokens']:6d} "
+                    f"critics={row['critics']} resamples={row['resamples']}  "
+                    f"answer: {row['answer'][:60]!r}"
+                )
+    except KeyboardInterrupt:
+        print("\nInterrupted - saving partial results.")
+
+    elapsed = time.perf_counter() - started
+    summary = summarize(rows)
+    analysis = paired_analysis(rows)
+
+    print("\n" + "=" * 100)
+    print(f"Summary ({len(tasks)} tasks, {elapsed:.0f}s wall)")
+    print(
+        f"  {'baseline':<14} {'accuracy':>9} {'solved':>7} {'avg cost':>9} "
+        f"{'avg tokens':>11} {'efficiency':>11}"
+    )
+    for name, stats in summary.items():
+        print(
+            f"  {name:<14} {stats['accuracy']:9.3f} {stats['solved']:7.1f} "
+            f"{stats['avg_cost']:9.2f} {stats['avg_tokens']:11.0f} "
+            f"{stats['efficiency']:11.3f}"
+        )
+    for name, stats in analysis.items():
+        print(
+            f"  vs one-shot: {name} fixed {stats['fixed']:.0f} errors, "
+            f"broke {stats['broke']:.0f} successes "
+            f"(repair {stats['repair_rate']:.2f}, regression "
+            f"{stats['regression_rate']:.2f}, acc {stats['accuracy_delta']:+.3f}, "
+            f"cost {stats['cost_delta']:+.2f}/task)"
+        )
+
+    results_dir = Path("results")
+    results_dir.mkdir(exist_ok=True)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    safe_model = args.model.replace("/", "_").replace(":", "_")
+    meta = {
+        "benchmark": args.benchmark,
+        "model": args.model,
+        "engine": engine.name,
+        "base_url": engine.base_url,
+        "tasks": len(tasks),
+        "budget": args.budget,
+        "threshold": args.threshold,
+        "samples": args.samples,
+        "elapsed_s": round(elapsed, 1),
+    }
+    out_path = results_dir / f"v13_{args.benchmark}_{safe_model}_{stamp}.json"
+    out_path.write_text(
+        json.dumps(
+            {**meta, "summary": summary, "paired": analysis, "rows": rows},
+            indent=2,
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    report_path = out_path.with_suffix(".md")
+    report_path.write_text(
+        render_markdown(meta, summary, analysis, rows), encoding="utf-8"
+    )
+    print(f"\nResults saved to {out_path}")
+    print(f"Report saved to {report_path}")
+
+
+if __name__ == "__main__":
+    main()
