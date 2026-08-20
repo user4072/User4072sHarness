@@ -93,6 +93,12 @@ Adaptive mechanisms (spec §59):
   verification < ensemble < decomposition). The principle is testable:
   across a stream, easy tasks must not draw more structure than hard ones
   (`ach/core/cognition.py`, reported by `experiments.v10_hypotheses`).
+- **Cognitive instruction set** (Section 31) — the Harness exposes a fixed
+  set of executable cognitive operations (SPAWN, MERGE, QUERY, RETRIEVE,
+  STORE, SUMMARIZE, COMPRESS, REFLECT, BROADCAST, MESSAGE, SLEEP, WAKE,
+  CALL_MODEL, CREATE_SKILL, EXECUTE_SKILL, TERMINATE) as a small virtual
+  machine the agents and the runtime share (`ach/core/instruction_set.py`);
+  CALL_TOOL is declared but unsupported until a tool subsystem exists.
 
 ## Setup
 
