@@ -31,6 +31,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ach.core.agent import Agent
+from ach.core.cognition import minimum_cognition_report
 from ach.core.metacognition import MetaMonitor
 from ach.core.runtime import AdaptivePolicy, Runtime
 from ach.core.task import make_task
@@ -534,6 +535,32 @@ def h8_metacognition(tasks: list[tuple[str, str]]) -> HypothesisResult:
 
 
 # ---------------------------------------------------------------------
+# Section 20 — minimum necessary cognition (the principle behind H2)
+# ---------------------------------------------------------------------
+
+
+def section20_report(tasks: list[tuple[str, str]]) -> dict[str, Any]:
+    """Run the adaptive policy over the mixed stream, split by difficulty.
+
+    Returns the Section 20 report: did easy tasks draw less cognitive
+    structure than hard ones?
+    """
+    difficulty = build_difficulty(tasks, HARD, HARD_EVERY)
+    key_fn = type(_calibrated_engine(difficulty)).task_key_fn
+    easy_outcomes: list[dict[str, Any]] = []
+    hard_outcomes: list[dict[str, Any]] = []
+    for goal, _expected in tasks:
+        estimator = SelfConsistencyEstimator(samples=3)
+        policy = AdaptivePolicy(uncertainty_threshold=0.5, estimator=estimator)
+        outcome = Runtime(
+            _calibrated_engine(difficulty), budget=BUDGET, policy=policy
+        ).run(make_task(goal, budget=BUDGET), max_steps=20)
+        bucket = hard_outcomes if key_fn(goal) in difficulty else easy_outcomes
+        bucket.append(outcome)
+    return minimum_cognition_report(easy_outcomes, hard_outcomes)
+
+
+# ---------------------------------------------------------------------
 # Suite
 # ---------------------------------------------------------------------
 
@@ -570,6 +597,16 @@ def main() -> None:
     supported = sum(1 for r in results if r.passed)
     print("\n" + "=" * 100)
     print(f"  {supported}/{len(results)} hypotheses supported")
+
+    # Section 20: the principle behind H2, made explicit. Easy tasks must
+    # not draw more cognitive structure than hard ones.
+    report = section20_report(tasks)
+    verdict = "PASS" if report["scaled"] else "FAIL"
+    print(
+        f"\n  Section 20 minimum cognition: {verdict}  "
+        f"easy tasks draw {report['easy_level']:.2f} ({report['easy_tier']}) vs "
+        f"hard tasks {report['hard_level']:.2f} ({report['hard_tier']})"
+    )
 
 
 if __name__ == "__main__":

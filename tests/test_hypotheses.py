@@ -16,6 +16,7 @@ from experiments.v10_hypotheses import (
     h7_exploration,
     h8_metacognition,
     run_suite,
+    section20_report,
 )
 
 SMALL = TASKS[:2]
@@ -55,3 +56,10 @@ def test_run_suite_reports_all_supported():
     results = run_suite(SMALL)
     assert len(results) == 8
     assert all(r.passed for r in results)
+
+
+def test_section20_report_structure_scales_with_difficulty():
+    report = section20_report(SMALL)
+    assert report["easy_tasks"] > 0 and report["hard_tasks"] > 0
+    assert report["scaled"] is True
+    assert report["easy_level"] <= report["hard_level"]

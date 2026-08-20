@@ -85,6 +85,11 @@ Adaptive mechanisms (spec §59):
   lifetime budget exhausted, or low expected utility (too many unproductive
   steps). Deaths are logged with reasons in the outcome (`death_log`);
   termination is a feature — stalled agents stop consuming budget.
+- **Minimum necessary cognition** (Section 20) — every outcome reports the
+  cognitive structure it actually drew (`cognition`: skill < solver <
+  verification < ensemble < decomposition). The principle is testable:
+  across a stream, easy tasks must not draw more structure than hard ones
+  (`ach/core/cognition.py`, reported by `experiments.v10_hypotheses`).
 
 ## Setup
 

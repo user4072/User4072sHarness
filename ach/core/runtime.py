@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import Any
 
 from ach.core.agent import Agent
+from ach.core.cognition import cognition_from_outcome
 from ach.core.energy import energy_from_outcome
 from ach.core.information_value import information_value
 from ach.core.lifecycle import LifecyclePolicy, reap
@@ -696,6 +697,9 @@ class Runtime:
         }
         # Section 19: unified energy objective over the run's resource terms.
         outcome["energy"] = energy_from_outcome(outcome)
+        # Section 20: the cognitive structure this run actually used, so the
+        # minimum-necessary-cognition principle is measurable per task.
+        outcome["cognition"] = cognition_from_outcome(outcome)
         return outcome
 
     def _reap(
