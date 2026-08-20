@@ -79,6 +79,12 @@ Adaptive mechanisms (spec §59):
   `E = alpha*C + beta*U + gamma*R + delta*S` over cost, unresolved
   uncertainty, communication, and structural complexity, so the resource
   trade-off is comparable across baselines.
+- **Agent death** (Section 27) — with a `LifecyclePolicy` the population is
+  reaped against termination criteria after every step: task complete,
+  answer already consolidated into a skill, duplicate of a live agent,
+  lifetime budget exhausted, or low expected utility (too many unproductive
+  steps). Deaths are logged with reasons in the outcome (`death_log`);
+  termination is a feature — stalled agents stop consuming budget.
 
 ## Setup
 
@@ -117,6 +123,7 @@ Each phase has a demonstration experiment under `experiments/`:
 | v8 (Phase 9) | The Harness learns its own organization | `python -m experiments.v8_learning --engine mock` |
 | v9 (Phase 10) | Same Harness across multiple backends | `python -m experiments.v9_model_independence --models ollama:llama3.2:3b,ollama:gemma3:4b --tasks 4` |
 | v10 (§42) | The eight core hypotheses (H1–H8) as a pass/fail suite | `python -m experiments.v10_hypotheses` |
+| v11 (§27) | Agent death: reaping stalled agents saves budget | `python -m experiments.v11_lifecycle` |
 
 `v0` also supports `--mock-mode silent` to simulate a protocol-ignoring model
 and force the self-consistency fallback. Policy knobs for that path:

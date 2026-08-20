@@ -11,6 +11,7 @@ from typing import Any
 from ach.core.agent import Agent
 from ach.core.energy import energy_from_outcome
 from ach.core.information_value import information_value
+from ach.core.lifecycle import LifecyclePolicy, reap
 from ach.core.types import AgentStatus, Decision, DecisionKind, Message, TaskState
 from ach.core.uncertainty import majority_vote, vote_margin
 from ach.memory.memory import MemoryStore
@@ -180,6 +181,7 @@ class Runtime:
         similarity_threshold: float = 0.3,
         shortcut_probability: float = 0.05,
         topology_seed: int = 0,
+        lifecycle: LifecyclePolicy | None = None,
     ):
         self.engine = engine
         self.budget_pool = Budget(total=budget)
@@ -233,6 +235,11 @@ class Runtime:
         self._rewire_counter = 0
         self._rewires = 0
         self._broadcasts = 0
+        # Section 27: optional agent death. With a lifecycle policy the
+        # population is reaped against the termination criteria after every
+        # step (and once more when the run ends); deaths are logged.
+        self.lifecycle = lifecycle
+        self._deaths: list[tuple[str, str]] = []
         # Phase 6: metacognition observes these. Each entry records the
         # uncertainty that triggered an escalation and whether it changed the
         # final answer ("overridden").
@@ -335,6 +342,7 @@ class Runtime:
         self._message_value = 0.0
         self._escalation_log = []
         self._pending_ensemble_record = None
+        self._deaths = []
         self._last_uncertainty = None
         self._clusters = []
         self._levels = []
@@ -350,10 +358,17 @@ class Runtime:
             self._rewire_counter += 1
 
             for current in self.scheduler.select_agents(list(self.agents.values())):
+                if current.status is not AgentStatus.ACTIVE:
+                    continue  # terminated mid-round by a lifecycle reap
                 allocation = self.scheduler.allocate(current)
                 spent = self.budget_pool.spend(allocation)
                 if spent <= 0:
                     continue
+                # Per-agent spend is lifecycle-visible: Section 27's budget
+                # criterion compares it against an opted-in lifetime cap.
+                current.state["budget_spent"] = (
+                    current.state.get("budget_spent", 0.0) + spent
+                )
 
                 current.observe(task, environment={})
                 decision = current.reason(budget=spent)
@@ -366,6 +381,10 @@ class Runtime:
                         "content": decision.content[:200],
                     }
                 )
+                if self.lifecycle is not None:
+                    # The acting agent is exempt until the next pass so its
+                    # decision is fully processed first.
+                    self._reap(task, acting=current.id)
 
                 if decision.kind is DecisionKind.ANSWER:
                     if current.role == "critic":
@@ -557,6 +576,14 @@ class Runtime:
             self.consolidator.record(task.goal, answer)
         if self.coarse_grain > 0:
             self._coarse_grain()
+        if self.lifecycle is not None:
+            # Final pass (Section 27): on completion everyone's task is done;
+            # otherwise this catches agents that only just crossed a threshold.
+            # remove=False keeps the registry intact so the outcome's agent
+            # and token accounting still describes the whole run;
+            # include_terminated=True also records agents that already
+            # terminated themselves (e.g. the solver that produced the answer).
+            self._reap(task, acting=None, remove=False, include_terminated=True)
         return self._outcome(
             task,
             final_answer,
@@ -664,10 +691,36 @@ class Runtime:
             "uncertainty": self._last_uncertainty
             if self._last_uncertainty is not None
             else 0.0,
+            "deaths": len(self._deaths),
+            "death_log": list(self._deaths),
         }
         # Section 19: unified energy objective over the run's resource terms.
         outcome["energy"] = energy_from_outcome(outcome)
         return outcome
+
+    def _reap(
+        self,
+        task: TaskState,
+        *,
+        acting: str | None,
+        remove: bool = True,
+        include_terminated: bool = False,
+    ) -> None:
+        """Apply the Section 27 termination criteria to the population."""
+        acting_set = frozenset((acting,)) if acting else frozenset()
+        for agent_id, reason in reap(
+            self.agents,
+            self.graph,
+            policy=self.lifecycle,
+            task_complete=task.is_complete(),
+            consolidator=self.consolidator,
+            protected=frozenset((self._primary_id,)),
+            acting=acting_set,
+            remove=remove,
+            include_terminated=include_terminated,
+        ):
+            self._deaths.append((agent_id, reason))
+            self.trace.append({"event": "death", "agent": agent_id, "content": reason})
 
     def _apply(self, task: TaskState, agent: Agent, decision) -> None:
         if decision.kind is DecisionKind.STORE_MEMORY and decision.memory:
