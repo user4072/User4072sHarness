@@ -92,9 +92,9 @@ class OllamaEngine(InferenceEngine):
         return InferenceResult(text=text, stats=stats, meta=data)
 
     def _resolve_num_predict(self, budget: float | None) -> int:
-        if budget is None:
+        if budget is None or budget >= 1.0:
             return self.num_predict
-        # Treat a small budget as a signal to shorten the completion.
-        # Floor of 256: a 64-token cap truncates the JSON protocol object
-        # mid-string and loses the answer inside it.
-        return max(256, int(self.num_predict * min(1.0, max(0.2, budget / 10))))
+        # Sub-1.0 budgets are measurement probes: they only need an answer,
+        # not full reasoning, so shorten the completion. The 256 floor keeps
+        # the JSON protocol object from being truncated mid-string.
+        return max(256, int(self.num_predict * min(1.0, max(0.2, budget))))

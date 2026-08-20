@@ -173,13 +173,14 @@ class OpenAICompatEngine(InferenceEngine):
         return False
 
     def _resolve_max_tokens(self, budget: float | None) -> int:
-        if budget is None:
+        if budget is None or budget >= 1.0:
             return self.max_tokens
-        # Same convention as OllamaEngine: a small budget shortens the cap.
-        # Floor of 256: reasoning models spend tokens on their chain of
-        # thought before the answer, and a 64-token cap truncates the JSON
-        # protocol object mid-string.
-        return max(256, int(self.max_tokens * min(1.0, max(0.2, budget / 10))))
+        # Sub-1.0 budgets are measurement probes (Sections 17, 20): they only
+        # need an answer, not full reasoning, so shorten the cap. The 256
+        # floor keeps the JSON protocol object from being truncated
+        # mid-string; reasoning models spend many tokens on their chain of
+        # thought before the answer, so full steps always get the full cap.
+        return max(256, int(self.max_tokens * min(1.0, max(0.2, budget))))
 
     def _pace(self) -> None:
         """Enforce ``min_interval`` seconds between consecutive requests."""

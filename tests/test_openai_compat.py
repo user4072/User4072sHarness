@@ -115,10 +115,16 @@ def test_budget_caps_max_tokens(server):
     engine = OpenAICompatEngine(
         "gpt-4o-mini", base_url=server, api_key="sk-test", max_tokens=1024
     )
+    # A full step (budget >= 1.0) gets the full generation cap: reasoning
+    # models spend tokens on their chain of thought before the answer.
     engine.infer("prompt", budget=1.0)
-    sent = FakeCompletions.requests[-1]
-    # budget 1.0 -> max(256, 1024 * 0.2) = 256 (floor protects the JSON protocol)
-    assert sent["body"]["max_tokens"] == 256
+    assert FakeCompletions.requests[-1]["body"]["max_tokens"] == 1024
+    # Sub-1.0 budgets are probes: scaled down, floored at 256 so the JSON
+    # protocol object survives.
+    engine.infer("prompt", budget=0.5)
+    assert FakeCompletions.requests[-1]["body"]["max_tokens"] == 512
+    engine.infer("prompt", budget=0.1)
+    assert FakeCompletions.requests[-1]["body"]["max_tokens"] == 256
 
 
 def test_token_cost_accounting(server):
