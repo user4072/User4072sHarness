@@ -30,3 +30,6 @@ experiments/results/
 # Benchmark caches and run artifacts
 data/
 results/
+
+# Downloaded third-party papers (kept locally, not in git)
+paper/

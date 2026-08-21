@@ -9,9 +9,26 @@ into a writeup.
 from __future__ import annotations
 
 import time
+from math import comb
 from typing import Any, Mapping
 
 ONE_SHOT = "A: one-shot"
+
+def mcnemar_exact(fixed: int, broke: int) -> float:
+    """Exact two-sided McNemar test on the discordant paired outcomes.
+
+    Under the null hypothesis the harness is equally likely to repair a
+    one-shot error as to break a one-shot success, so the number of repairs
+    among the ``fixed + broke`` discordant pairs is Binomial(n, 0.5). The
+    two-sided p-value is twice the smaller tail, capped at 1.0. Zero
+    discordant pairs carry no evidence and return 1.0.
+    """
+    n = fixed + broke
+    if n == 0:
+        return 1.0
+    k = min(fixed, broke)
+    tail = sum(comb(n, i) for i in range(k + 1)) / 2**n
+    return min(1.0, 2.0 * tail)
 
 
 def paired_analysis(rows: list[dict]) -> dict[str, dict[str, float]]:
@@ -77,6 +94,7 @@ def paired_analysis(rows: list[dict]) -> dict[str, dict[str, float]]:
             "avg_cost_a": cost_a / pairs if pairs else 0.0,
             "avg_cost_x": cost_x / pairs if pairs else 0.0,
             "cost_delta": (cost_x - cost_a) / pairs if pairs else 0.0,
+            "p_value": mcnemar_exact(fixed, broken),
         }
     return analysis
 
@@ -141,7 +159,7 @@ def render_markdown(
         out.append("")
         out.append(_table(
             ["baseline", "fixed", "broke", "both right", "both wrong",
-             "repair rate", "regression rate", "acc delta", "cost delta"],
+             "repair rate", "regression rate", "acc delta", "cost delta", "p"],
             [
                 [
                     name,
@@ -153,6 +171,7 @@ def render_markdown(
                     f"{stats['regression_rate']:.2f}",
                     f"{stats['accuracy_delta']:+.3f}",
                     f"{stats['cost_delta']:+.2f}",
+                    f"{stats['p_value']:.4f}",
                 ]
                 for name, stats in sorted(analysis.items())
             ],
@@ -165,7 +184,8 @@ def render_markdown(
                 f"broke {stats['broke']:.0f} of "
                 f"{stats['broke'] + stats['both_right']:.0f} one-shot successes "
                 f"(accuracy {stats['accuracy_delta']:+.3f}, "
-                f"avg cost {stats['cost_delta']:+.2f})."
+                f"avg cost {stats['cost_delta']:+.2f}, "
+                f"exact McNemar p={stats['p_value']:.4f})."
             )
             out.append(f"- {verdict}")
         out.append("")

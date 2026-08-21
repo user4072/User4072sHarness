@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from experiments.benchmarks.report import (
     ONE_SHOT,
+    mcnemar_exact,
     paired_analysis,
     render_markdown,
 )
@@ -144,6 +145,31 @@ def test_render_markdown_contains_key_sections():
     # Per-task rows present with gold answers.
     assert "| t1 | 9 |" in md
 
+def test_mcnemar_exact_no_discordant_pairs():
+    assert mcnemar_exact(0, 0) == 1.0
+
+def test_mcnemar_exact_small_cases():
+    # n=3, k=0: tail = 1/8, two-sided p = 0.25.
+    assert abs(mcnemar_exact(3, 0) - 0.25) < 1e-12
+    # n=10, k=0: tail = 1/1024, two-sided p = 2/1024.
+    assert abs(mcnemar_exact(10, 0) - 2.0 / 1024.0) < 1e-12
+
+def test_mcnemar_exact_balanced_capped_at_one():
+    # Perfectly balanced discordance carries no evidence against the null.
+    assert mcnemar_exact(5, 5) == 1.0
+    assert mcnemar_exact(2, 2) == 1.0
+
+def test_mcnemar_exact_symmetric():
+    assert mcnemar_exact(2, 8) == mcnemar_exact(8, 2)
+
+def test_mcnemar_exact_large_sample_significant():
+    # 30 repairs vs 2 breaks is decisively non-random.
+    assert mcnemar_exact(30, 2) < 0.001
+
+def test_paired_analysis_reports_p_value():
+    stats = paired_analysis(make_rows())["C: adaptive"]
+    # 1 fixed vs 1 broke -> no evidence either way.
+    assert stats["p_value"] == 1.0
 
 def test_render_markdown_without_harness_rows():
     rows = [
