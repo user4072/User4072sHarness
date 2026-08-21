@@ -165,6 +165,20 @@ def summarize(rows: list[dict]) -> dict[str, dict[str, float]]:
     return summary
 
 
+def split_resume(resumed_rows: list[dict], retry_errors: bool) -> tuple[list[dict], set]:
+    """Split checkpoint rows into rows to keep and completed task ids.
+
+    With ``retry_errors``, every task that produced an endpoint-error row is
+    dropped entirely (all its baselines) so the task is re-run from scratch;
+    transient 503s then do not cost the run permanent zero rows.
+    """
+    if retry_errors:
+        bad = {row["task_id"] for row in resumed_rows if row.get("error")}
+        kept = [row for row in resumed_rows if row["task_id"] not in bad]
+    else:
+        kept = list(resumed_rows)
+    return kept, {row["task_id"] for row in kept}
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="ACH vs real benchmarks through an external model API"
@@ -249,6 +263,11 @@ def main() -> None:
         "updates the same file in place)",
     )
     parser.add_argument(
+        "--retry-errors",
+        action="store_true",
+        help="on resume, re-run tasks whose rows include an endpoint error",
+    )
+    parser.add_argument(
         "--save-path",
         default=None,
         help="explicit output path for the JSON results (default: timestamped "
@@ -289,9 +308,10 @@ def main() -> None:
     resumed_elapsed = 0.0
     if args.resume:
         resume_data = json.loads(Path(args.resume).read_text(encoding="utf-8"))
-        resumed_rows = resume_data.get("rows", [])
+        resumed_rows, done = split_resume(
+            resume_data.get("rows", []), args.retry_errors
+        )
         resumed_elapsed = float(resume_data.get("elapsed_s", 0.0))
-        done = {row["task_id"] for row in resumed_rows}
         remaining = [task for task in tasks if task.task_id not in done]
         print(
             f"Resuming {args.resume}: {len(done)} tasks already done, "

@@ -22,7 +22,7 @@ from experiments.benchmarks.bfcl import (
 from experiments.benchmarks.gsm8k import gold_from_solution, load_gsm8k
 from experiments.benchmarks.livebench import load_livebench, score_livebench
 from experiments.benchmarks.mmlu import format_question, load_mmlu
-from experiments.v13_external_benchmark import summarize
+from experiments.v13_external_benchmark import split_resume, summarize
 
 
 def test_extract_last_number_plain():
@@ -141,6 +141,26 @@ def test_load_mmlu_missing_cache_no_download(tmp_path):
 # ---------------------------------------------------------------------------
 # BFCL function-calling benchmark
 # ---------------------------------------------------------------------------
+
+def test_split_resume_keeps_all_without_retry():
+    rows = [
+        {"task_id": "t0", "baseline": "A: one-shot", "quality": 1.0},
+        {"task_id": "t1", "baseline": "A: one-shot", "quality": 0.0, "error": "HTTP 503"},
+    ]
+    kept, done = split_resume(rows, retry_errors=False)
+    assert len(kept) == 2
+    assert done == {"t0", "t1"}
+
+def test_split_resume_retries_error_tasks():
+    rows = [
+        {"task_id": "t0", "baseline": "A: one-shot", "quality": 1.0},
+        {"task_id": "t0", "baseline": "C: adaptive", "quality": 1.0},
+        {"task_id": "t1", "baseline": "A: one-shot", "quality": 0.0, "error": "HTTP 503"},
+        {"task_id": "t1", "baseline": "C: adaptive", "quality": 1.0},
+    ]
+    kept, done = split_resume(rows, retry_errors=True)
+    assert {row["task_id"] for row in kept} == {"t0"}
+    assert done == {"t0"}
 
 def test_score_tool_call_exact():
     gold = json.dumps([{"get_weather": {"city": ["Paris"]}}])
