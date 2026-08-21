@@ -14,6 +14,7 @@ it is never hardcoded. Example specs through the registry:
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import random
@@ -122,14 +123,27 @@ class OpenAICompatEngine(InferenceEngine):
                     f"OpenAI-compatible request failed for model {self.model!r}: "
                     f"HTTP {exc.code}: {detail}"
                 ) from exc
-            except urllib.error.URLError as exc:
+            except (OSError, http.client.HTTPException) as exc:
+                # URLError (connection failures), TimeoutError (a read timeout
+                # mid-response is NOT a URLError subclass), resets, truncated
+                # bodies: all transient, all worth retrying.
                 if attempt < self.max_retries:
                     time.sleep(self._retry_delay(None, attempt))
                     continue
                 raise RuntimeError(
                     f"OpenAI-compatible request failed for model {self.model!r}: {exc}"
                 ) from exc
-            data = json.loads(body)
+            try:
+                data = json.loads(body)
+            except ValueError:
+                # A truncated or non-JSON body (gateway hiccup): retry it.
+                if attempt < self.max_retries:
+                    time.sleep(self._retry_delay(None, attempt))
+                    continue
+                raise RuntimeError(
+                    f"OpenAI-compatible request failed for model {self.model!r}: "
+                    f"invalid JSON response body"
+                )
             # Some gateways answer HTTP 200 with an error object in the body
             # ("The server had an error while..."). Treat that like a 5xx:
             # retry it instead of scoring an error message as an answer.
@@ -160,11 +174,22 @@ class OpenAICompatEngine(InferenceEngine):
     @staticmethod
     def _looks_like_error(data: dict[str, Any]) -> bool:
         """True when a 200 response body is actually an error payload."""
-        if isinstance(data.get("error"), dict):
+        error = data.get("error")
+        if error and not data.get("choices"):
+            # Top-level "error" as a dict OR a string ("The model was
+            # interrupted...") with no usable choices is an error payload.
             return True
         choices = data.get("choices")
         if isinstance(choices, list) and choices:
             content = str((choices[0].get("message") or {}).get("content") or "")
+            stripped = content.strip()
+            if stripped.startswith("{"):
+                try:
+                    inner = json.loads(stripped)
+                except ValueError:
+                    inner = None
+                if isinstance(inner, dict) and inner.get("error"):
+                    return True
             lowered = content.lower()
             return '"error"' in lowered and (
                 "the server had an error" in lowered

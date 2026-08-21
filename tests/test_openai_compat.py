@@ -18,6 +18,9 @@ class FakeCompletions(BaseHTTPRequestHandler):
     requests: list[dict] = []
     flaky_remaining: int = 0
     error_payload_remaining: int = 0
+    error_str_remaining: int = 0
+    error_content_remaining: int = 0
+    slow_remaining: int = 0
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -44,6 +47,36 @@ class FakeCompletions(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(payload)
             return
+        if "errstr" in self.path and FakeCompletions.error_str_remaining > 0:
+            FakeCompletions.error_str_remaining -= 1
+            # HTTP 200 with a *string* error payload (observed in the wild).
+            response = {"error": "The model was interrupted before completing"}
+            payload = json.dumps(response).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+            return
+        if "errcontent" in self.path and FakeCompletions.error_content_remaining > 0:
+            FakeCompletions.error_content_remaining -= 1
+            # A normal envelope whose message content is itself an error JSON.
+            response = {
+                "choices": [{"message": {"role": "assistant",
+                                          "content": '{"error": "The model produced an invalid response"}'}}],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+            }
+            payload = json.dumps(response).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+            return
+        if "slow" in self.path and FakeCompletions.slow_remaining > 0:
+            FakeCompletions.slow_remaining -= 1
+            # Stall past the client's read timeout, then answer normally.
+            time.sleep(1.0)
         if "bogus" in self.path:
             payload = b'{"error": "boom"}'
             self.send_response(500)
@@ -85,6 +118,9 @@ def server():
     FakeCompletions.requests = []
     FakeCompletions.flaky_remaining = 0
     FakeCompletions.error_payload_remaining = 0
+    FakeCompletions.error_str_remaining = 0
+    FakeCompletions.error_content_remaining = 0
+    FakeCompletions.slow_remaining = 0
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), FakeCompletions)
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)
     thread.start()
@@ -212,3 +248,54 @@ def test_error_payload_in_200_is_retried(server):
     assert "42" in result.text
     hits = [r for r in FakeCompletions.requests if "errpayload" in r["path"]]
     assert len(hits) == 2
+
+def test_string_error_payload_in_200_is_retried(server):
+    FakeCompletions.error_str_remaining = 1
+    engine = OpenAICompatEngine(
+        "gpt-4o-mini", base_url=server, api_key="sk-test", retry_base_delay=0.01
+    )
+    engine.base_url = server + "/errstr"
+    result = engine.infer("prompt")
+    assert "42" in result.text
+    hits = [r for r in FakeCompletions.requests if "errstr" in r["path"]]
+    assert len(hits) == 2
+
+def test_error_content_in_choices_is_retried(server):
+    FakeCompletions.error_content_remaining = 1
+    engine = OpenAICompatEngine(
+        "gpt-4o-mini", base_url=server, api_key="sk-test", retry_base_delay=0.01
+    )
+    engine.base_url = server + "/errcontent"
+    result = engine.infer("prompt")
+    assert "42" in result.text
+    hits = [r for r in FakeCompletions.requests if "errcontent" in r["path"]]
+    assert len(hits) == 2
+
+def test_read_timeout_is_retried(server):
+    FakeCompletions.slow_remaining = 1
+    engine = OpenAICompatEngine(
+        "gpt-4o-mini",
+        base_url=server,
+        api_key="sk-test",
+        timeout=0.2,
+        retry_base_delay=0.01,
+    )
+    engine.base_url = server + "/slow"
+    result = engine.infer("prompt")
+    assert "42" in result.text
+    hits = [r for r in FakeCompletions.requests if "slow" in r["path"]]
+    assert len(hits) == 2
+
+def test_read_timeout_exhausts_retries(server):
+    FakeCompletions.slow_remaining = 10
+    engine = OpenAICompatEngine(
+        "gpt-4o-mini",
+        base_url=server,
+        api_key="sk-test",
+        timeout=0.2,
+        max_retries=1,
+        retry_base_delay=0.01,
+    )
+    engine.base_url = server + "/slow"
+    with pytest.raises(RuntimeError, match="timed out|Timeout"):
+        engine.infer("prompt")

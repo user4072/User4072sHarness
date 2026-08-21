@@ -339,6 +339,9 @@ def main() -> None:
             max_retries=args.max_retries,
             min_interval=args.min_interval,
             max_tokens=args.max_tokens,
+            # Reasoning models can think for minutes before the first byte;
+            # timeouts are retried, but a longer leash wastes fewer retries.
+            timeout=300.0,
         )
     else:
         engine = OllamaEngine(
@@ -400,7 +403,7 @@ def main() -> None:
             print(f"\n[{index}/{len(tasks)}] {task.question[:70]}...  (gold {task.gold})")
             try:
                 a = run_one_shot(engine, task, score)
-            except RuntimeError as exc:
+            except Exception as exc:  # noqa: BLE001 - keep a long run alive
                 print(f"  A: one-shot  FAILED: {str(exc)[:100]}")
                 a = _error_row("A: one-shot", exc)
             runs = [a]
@@ -416,7 +419,7 @@ def main() -> None:
                             score=score,
                         )
                     )
-                except RuntimeError as exc:
+                except Exception as exc:  # noqa: BLE001 - keep a long run alive
                     print(f"  B: fixed     FAILED: {str(exc)[:100]}")
                     runs.append(_error_row("B: fixed", exc))
             try:
@@ -430,7 +433,7 @@ def main() -> None:
                         score=score,
                     )
                 )
-            except RuntimeError as exc:
+            except Exception as exc:  # noqa: BLE001 - keep a long run alive
                 print(f"  C: adaptive  FAILED: {str(exc)[:100]}")
                 runs.append(_error_row("C: adaptive", exc))
             for row in runs:
