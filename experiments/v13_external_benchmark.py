@@ -43,6 +43,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import sys
 import time
 from pathlib import Path
 
@@ -180,6 +181,12 @@ def split_resume(resumed_rows: list[dict], retry_errors: bool) -> tuple[list[dic
     return kept, {row["task_id"] for row in kept}
 
 def main() -> None:
+    # Long runs write to redirected log files; on Windows that stream uses
+    # the locale codepage, and one exotic benchmark character (e.g. U+2261)
+    # would otherwise raise UnicodeEncodeError and kill the whole run.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(
         description="ACH vs real benchmarks through an external model API"
     )
