@@ -39,7 +39,8 @@ STEPS = [
      ["--max-tokens", "2048"]),
     ("MMLU-100", "mmlu", 100, "v13_mmlu_qwen3.8-max-free_run100.json", []),
     ("BFCL-50", "bfcl", 50, "v13_bfcl_qwen3.8-max-free_run50.json", []),
-    ("LiveBench-50", "livebench", 50, "v13_livebench_qwen3.8-max-free_run50.json", []),
+    ("LiveBench-50", "livebench", 50, "v13_livebench_qwen3.8-max-free_run50.json",
+     ["--max-tokens", "2048"]),
 ]
 
 COMMON = [

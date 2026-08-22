@@ -62,6 +62,7 @@ def load_livebench(
     category: str = "reasoning",
     tasks: list[str] | None = None,
     page_size: int = 100,
+    stratify: bool = False,
 ) -> list[BenchmarkTask]:
     """Load LiveBench tasks as (prompt, gold) pairs.
 
@@ -70,13 +71,18 @@ def load_livebench(
     ``tasks`` is given, only those task names are returned (filtering happens
     after loading, so the cache still holds the full download). The gold
     string is JSON: ``{"task": <task name>, "answer": <ground truth>}``.
+
+    With ``stratify`` the sample is drawn proportionally from every subtask
+    (zebra_puzzle / spatial / web_of_lies_v2) instead of taking the first
+    ``limit`` cache rows, which would test only the hardest subtask and make
+    the result incomparable with the published reasoning-category average.
     """
     path = Path(cache_path)
     if not path.exists():
         if not download:
             raise FileNotFoundError(
                 f"LiveBench cache not found at {cache_path}; run once with "
-                f"network to download it."
+                "network to download it."
             )
         path.parent.mkdir(parents=True, exist_ok=True)
         path.touch()
@@ -89,6 +95,9 @@ def load_livebench(
                 records.append(json.loads(line))
 
     needed = limit if limit is not None else 10_000
+    if stratify:
+        # Stratification needs the whole category, not just the first page.
+        needed = max(needed, 200)
     if tasks is not None:
         # Filtering shrinks the yield, so download generously beyond the cache.
         needed = max(needed * 4, 200)
@@ -100,6 +109,9 @@ def load_livebench(
         offset += fetched
         with path.open(encoding="utf-8") as handle:
             records = [json.loads(line) for line in handle if line.strip()]
+
+    if stratify and limit is not None:
+        records = _stratified_sample(records, limit)
 
     out: list[BenchmarkTask] = []
     for record in records:
@@ -123,6 +135,32 @@ def load_livebench(
             break
     return out
 
+
+def _stratified_sample(records: list[dict], limit: int) -> list[dict]:
+    """Proportional per-subtask sample (largest-remainder allocation).
+
+    The cache stores subtasks grouped (100 zebra_puzzle, then 50 spatial,
+    then 50 web_of_lies_v2), so a plain first-``limit`` slice would test
+    only zebra puzzles - the hardest subtask - and understate the model on
+    the reasoning category.
+    """
+    groups: dict[str, list[dict]] = {}
+    for record in records:
+        groups.setdefault(str(record.get("task", "")), []).append(record)
+    total = len(records) or 1
+    raw = {name: limit * len(group) / total for name, group in groups.items()}
+    alloc = {name: int(count) for name, count in raw.items()}
+    leftover = limit - sum(alloc.values())
+    for name in sorted(groups, key=lambda n: (-(raw[n] - alloc[n]), n)):
+        if leftover <= 0:
+            break
+        alloc[name] += 1
+        leftover -= 1
+    out: list[dict] = []
+    for name in sorted(groups):
+        out.extend(groups[name][: alloc[name]])
+    return out
+
 # ---------------------------------------------------------------------------
 # Scoring
 # ---------------------------------------------------------------------------
@@ -130,6 +168,47 @@ def load_livebench(
 _SOLUTION_RE = re.compile(r"<solution>(.*?)</solution>", re.DOTALL | re.IGNORECASE)
 _BOLD_RE = re.compile(r"\*\*(.+?)\*\*", re.DOTALL)
 _YESNO_RE = re.compile(r"\b(yes|no)\b", re.IGNORECASE)
+_JSON_ANSWER_KEYS = ("answer", "answers", "solution", "final_answer", "answers_list")
+
+
+def _json_answer_value(text: str):
+    """The model's answer value if the response parses as JSON, else None.
+
+    The Harness requests ``response_format=json``, so models wrap their
+    answer in an object (``{"answers": [...]}``, ``{"answer": "..."}``)
+    instead of the ``<solution>`` tag the LiveBench prompts ask for.
+    Without this, a correct JSON-wrapped answer would score 0.
+    """
+    stripped = text.strip()
+    candidates = [stripped] if stripped[:1] in "{[" else []
+    brace = re.search(r"\{.*\}", text, re.DOTALL)
+    if brace:
+        candidates.append(brace.group(0))
+    for candidate in candidates:
+        try:
+            obj = json.loads(candidate)
+        except (ValueError, TypeError):
+            continue
+        if isinstance(obj, list):
+            return obj
+        if isinstance(obj, dict):
+            for key in _JSON_ANSWER_KEYS:
+                if key in obj:
+                    return obj[key]
+    return None
+
+
+def _json_tokens(text: str) -> list[str] | None:
+    """Answer tokens from a JSON-wrapped response, if present."""
+    value = _json_answer_value(text)
+    if value is None:
+        return None
+    if isinstance(value, list):
+        return [str(v).strip().lower() for v in value if str(v).strip()] or None
+    if isinstance(value, (str, int, float)):
+        parts = [p.strip().lower() for p in str(value).split(",")]
+        return [p for p in parts if p] or None
+    return None
 
 def _extract_answer_segment(text: str) -> str | None:
     """Pull the model's designated answer segment from its response.
@@ -174,7 +253,15 @@ def score_livebench(answer_text: str, gold: str) -> float:
     expected = str(meta.get("answer", ""))
 
     if task == "spatial":
-        segment = _extract_answer_segment(answer_text) or answer_text
+        value = _json_answer_value(answer_text)
+        if value is not None:
+            segment = (
+                " ".join(str(v) for v in value)
+                if isinstance(value, list)
+                else str(value)
+            )
+        else:
+            segment = _extract_answer_segment(answer_text) or answer_text
         extracted = extract_last_number(segment)
         if extracted is None:
             return 0.0
@@ -182,12 +269,23 @@ def score_livebench(answer_text: str, gold: str) -> float:
 
     if task == "web_of_lies_v2":
         expected_seq = [word.strip().lower() for word in expected.split(",")]
-        predicted = _extract_yesno(answer_text, len(expected_seq))
+        value = _json_answer_value(answer_text)
+        if value is not None:
+            source = (
+                " ".join(str(v) for v in value)
+                if isinstance(value, list)
+                else str(value)
+            )
+        else:
+            source = answer_text
+        predicted = _extract_yesno(source, len(expected_seq))
         return 1.0 if predicted == expected_seq else 0.0
 
     if task == "zebra_puzzle":
         expected_tokens = [token.strip().lower() for token in expected.split(",")]
-        predicted = _extract_comma_list(answer_text)
+        predicted = _json_tokens(answer_text)
+        if predicted is None:
+            predicted = _extract_comma_list(answer_text)
         return 1.0 if predicted == expected_tokens else 0.0
 
     # Unknown task: conservative exact match on the answer segment.

@@ -263,6 +263,13 @@ def main() -> None:
         "uncertainty signal (needs a backend that exposes reasoning_content)",
     )
     parser.add_argument(
+        "--stratify",
+        action="store_true",
+        help="livebench only: sample tasks proportionally across subtasks "
+        "(zebra_puzzle/spatial/web_of_lies_v2) instead of taking the first "
+        "N cache rows, which would test only the hardest subtask",
+    )
+    parser.add_argument(
         "--max-tokens",
         type=int,
         default=1024,
@@ -331,7 +338,12 @@ def main() -> None:
             if args.subjects
             else None
         )
-        tasks = load_livebench(limit=args.limit, cache_path=cache, tasks=task_filter)
+        tasks = load_livebench(
+            limit=args.limit,
+            cache_path=cache,
+            tasks=task_filter,
+            stratify=args.stratify,
+        )
     else:  # pragma: no cover - argparse restricts the choice
         raise ValueError(f"unknown benchmark: {args.benchmark}")
 
