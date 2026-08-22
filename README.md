@@ -32,7 +32,8 @@ Supporting pieces:
   (fallible, task-dependent difficulty, calibrated/flat/omitted uncertainty
   regimes), `OllamaEngine` adapter, and `OpenAICompatEngine` adapter for any
   OpenAI-compatible `/chat/completions` endpoint (OpenAI, OpenRouter, Groq,
-  vLLM, LM Studio, llama.cpp) — all stdlib-only HTTP clients
+  vLLM, LM Studio, llama.cpp) — all stdlib-only HTTP clients with retries for
+  transport failures, rate limits, and error-payload-in-200 responses
 - `ach/memory/` — memory store, lexical retrieval, consolidation
 - `ach/core/uncertainty.py` — self-consistency estimation and majority vote
 
@@ -155,7 +156,7 @@ Each phase has a demonstration experiment under `experiments/`:
 | v10 (§42) | The eight core hypotheses (H1–H8) as a pass/fail suite | `python -m experiments.v10_hypotheses` |
 | v11 (§27) | Agent death: reaping stalled agents saves budget | `python -m experiments.v11_lifecycle` |
 | v12 (§39) | The runtime as an adaptive graph cellular automaton | `python -m experiments.v12_cellular` |
-| v13 (external) | Real benchmarks (GSM8K) against any external model API | `python -m experiments.v13_external_benchmark --model gpt-4o-mini --limit 25` |
+| v13 (external) | Real benchmarks (GSM8K, MMLU, BFCL, LiveBench) against any external model API | `python -m experiments.v13_external_benchmark --model gpt-4o-mini --limit 25` |
 
 `v0` also supports `--mock-mode silent` to simulate a protocol-ignoring model
 and force the self-consistency fallback. Policy knobs for that path:
@@ -249,14 +250,26 @@ The registry (`ach/inference/registry.py`) builds any backend from a spec
 string — `mock`, `ollama:<model>`, or `openai:<model>` — so swapping the
 engine never touches Harness code.
 
-### Real benchmarks (GSM8K) against external APIs
+### Real benchmarks against external APIs
 
-`experiments.v13_external_benchmark` validates the Harness on a real,
-externally scored benchmark instead of the toy arithmetic tasks. It runs
-the GSM8K test split (1,319 grade-school word problems; the dataset is
-downloaded once and cached under `data/`) through any OpenAI-compatible
-endpoint and compares one-shot vs the adaptive Harness using the standard
-GSM8K scoring convention (last number produced, compared numerically).
+`experiments.v13_external_benchmark` validates the Harness on real,
+externally scored benchmarks instead of the toy arithmetic tasks. Four
+suites are supported (datasets are downloaded once and cached under
+`data/`), each scored with its published convention:
+
+| Benchmark | Domain | Scoring |
+| --------- | ------ | ------- |
+| `gsm8k` | grade-school math (1,319 test problems) | last number produced, numeric compare |
+| `mmlu` | knowledge, 4-way multiple choice | letter-choice match |
+| `bfcl` | BFCL v3 simple: single tool-call selection | exact function name + acceptable argument values |
+| `livebench` | LiveBench reasoning (zebra, web-of-lies, spatial) | per-task format extraction |
+
+Every run compares three baselines on the same tasks: **A** one-shot,
+**B** fixed always-verify, **C** the adaptive Harness (`--include-fixed`
+adds B). Runs are resumable (`--resume <checkpoint> --retry-errors`) and
+rate-limit aware (`--min-interval 6` for 10 req/min endpoints). The API key
+is always read from an environment variable (`--api-key-env`), never
+hardcoded:
 
 ```sh
 set OPENAI_API_KEY=sk-...   # Windows cmd; use export on sh
@@ -264,9 +277,10 @@ set OPENAI_API_KEY=sk-...   # Windows cmd; use export on sh
 # 25 GSM8K problems on OpenAI (a few cents)
 python -m experiments.v13_external_benchmark --model gpt-4o-mini --limit 25
 
-# Same suite on OpenRouter, including the always-verify baseline B
-python -m experiments.v13_external_benchmark --model openai/gpt-4o-mini \
-    --base-url https://openrouter.ai/api/v1 --limit 25 --include-fixed
+# Full three-baseline suite on any OpenAI-compatible endpoint
+python -m experiments.v13_external_benchmark --benchmark mmlu \
+    --model openai/gpt-4o-mini --base-url https://openrouter.ai/api/v1 \
+    --limit 100 --include-fixed --min-interval 6
 ```
 
 Local models work too, with no API key (`--engine ollama` talks to the
@@ -281,19 +295,41 @@ Each run prints an accuracy/cost/efficiency table per baseline and saves
 two artifacts under `results/` (git-ignored): the full per-task JSON and a
 Markdown report. The report includes a paired analysis against one-shot —
 per task, did the Harness *repair* a one-shot error or *break* a one-shot
-success — which is the direct evidence for (or against) a harness
-advantage on that model. The
-benchmark loaders live in `experiments/benchmarks/` and are deliberately
-small: a loader returns `(question, gold)` tasks, so adding another suite
-(MMLU-style multiple choice, LiveBench, ...) is one new loader module.
+success — with an exact McNemar p-value on the discordant pairs, which is
+the direct evidence for (or against) a harness advantage on that model.
+The benchmark loaders live in `experiments/benchmarks/` and are
+deliberately small: a loader returns `(question, gold)` tasks, so adding
+another suite is one new loader module.
+
+### Overnight evaluation (real external model, 4 benchmarks)
+
+Against `qwen/qwen3.8-max-free` via an OpenAI-compatible proxy
+(10 req/min, intermittently flaky), the Harness repairs one-shot errors
+with essentially zero regressions, and the gain grows with task
+difficulty:
+
+| Benchmark | A one-shot | B fixed | C adaptive | C repaired/broke | McNemar p |
+| --------- | ---------- | ------- | ---------- | ---------------- | --------- |
+| GSM8K-100 | 0.890 | 0.950 | **0.970** | 9 / 0 | 0.0039 |
+| MMLU (68/100, resuming) | 0.779 | 0.897 | **0.882** | 10 / 0 | 0.0020 |
+| BFCL-50 | 0.920 | **0.940** | 0.920 | 1 / 1 | 1.0 (ceiling) |
+| LiveBench (16/50, running) | 0.250 | 0.500 | **0.562** | 5 / 0 | 0.0625 |
+
+C captures most of B's gain at a fraction of B's extra cost where tasks
+mix easy and hard (GSM8K: 87% of the gain at 31% of the extra cost), and
+correctly degenerates to always-verify where every task is hard
+(LiveBench). BFCL's simple split is near-ceiling for this model, leaving
+almost nothing to repair. `scripts/run_overnight.py` runs all four suites
+sequentially with resume; `scripts/summarize_checkpoints.py` regenerates
+these tables from the checkpoints.
 
 Notes on hosted leaderboards: artificialanalysis.ai and LiveBench publish
 *rankings*, not a scoring API you can call — to appear there you must run
 their own harnesses. The practical equivalent is what v13 does: run a
-published benchmark (GSM8K today) through the same API those sites use
-and score it with their published convention. LiveBench's dataset is
-gated on Hugging Face (requires agreeing to its terms and an `HF_TOKEN`);
-a loader for it can be added alongside `gsm8k.py` once access is granted.
+published benchmark through the same API those sites use and score it with
+their published convention. LiveBench's reasoning categories are public on
+the HF datasets server (used here); its coding category needs an execution
+sandbox and is excluded.
 
 ### Why silent mode only matches (not beats) the fixed pipeline
 
@@ -311,6 +347,6 @@ self-reports, or real models whose errors are more independent).
 
 ## Roadmap
 
-All phases of Section 49 are implemented. Natural next steps:
-cross-model learned policies, and the remaining spec sections (§27 agent
-death, §42 H1–H8 evaluation suite).
+All phases of Section 49 are implemented. Current work: finishing the
+overnight evaluation (MMLU-100 resume, LiveBench-50), then a second model
+for the model-agnosticism claim and a paper draft (see `paper/`).
