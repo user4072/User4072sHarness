@@ -116,6 +116,19 @@ Adaptive mechanisms (spec §59):
   makes the framing executable: `synchronous_step` applies one CA
   transition (every cell updates from the same frozen snapshot), and
   `transition` composes one adaptive rewire with one synchronous step.
+- **Topology states** (Sections 8, 17, 20, 33) — the organization is an
+  explicit state machine over named topologies (`SOLO`, `PROBE`, `CRITIC`,
+  `ENSEMBLE`, `ENSEMBLE_VERIFIED`, `DECOMPOSITION`), with levels aligned
+  to the §20 cognition tiers. Transitions are adaptive and incremental:
+  each observation (solver answer, vote margin, critic verdict) may add
+  exactly one layer of structure at a time, and a budget guard refuses
+  any transition the remaining budget cannot fund, resolving with the
+  answer in hand instead of spending on a truncated step (§17).
+  Optionally a doubting critic climbs `CRITIC` -> `ENSEMBLE` (the
+  critic's correction seeds the vote). Opt-in per run via
+  `Runtime(topology_states=True)`; the walked path, final level, and
+  guard events are reported in the outcome (`ach/topology/states.py`,
+  demonstrated by `experiments.v14_topology_states`).
 
 ## Setup
 
@@ -157,6 +170,7 @@ Each phase has a demonstration experiment under `experiments/`:
 | v11 (§27) | Agent death: reaping stalled agents saves budget | `python -m experiments.v11_lifecycle` |
 | v12 (§39) | The runtime as an adaptive graph cellular automaton | `python -m experiments.v12_cellular` |
 | v13 (external) | Real benchmarks (GSM8K, MMLU, BFCL, LiveBench) against any external model API | `python -m experiments.v13_external_benchmark --model gpt-4o-mini --limit 25` |
+| v14 (§8/§33) | Organization as an adaptive topology state machine | `python -m experiments.v14_topology_states` |
 
 `v0` also supports `--mock-mode silent` to simulate a protocol-ignoring model
 and force the self-consistency fallback. Policy knobs for that path:
@@ -198,6 +212,12 @@ python -m experiments.v0_benchmark --engine ollama --model llama3.2:3b
   vs 8.0 for inference (efficiency 1.43 vs 1.00 overall).
 - **v8**: policy search finds threshold=0.60/critic at efficiency 0.727 vs
   the hand default 0.500, and persists/reloads the learned policy.
+- **v14**: topology states match adaptive quality (8/8) at the same cost
+  (11) while exposing the organization walked: easy tasks resolve at
+  `solo` (level 1), hard tasks climb to `critic` (level 2) — depth scales
+  with difficulty — and under scarce budget (1.15/task) the budget guard
+  refuses unaffordable verification (3 guarded escalations) instead of
+  spending on it.
 
 ### Real models (local Ollama, 4 tasks, live runs)
 

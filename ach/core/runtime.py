@@ -23,6 +23,7 @@ from ach.topology.coarse_graining import CoarseGrainer
 from ach.topology.graph import AgentGraph
 from ach.topology.manager import ShortcutSource, TopologyManager
 from ach.topology.routing import Router
+from ach.topology.states import TopologyState, TopologyStateMachine
 
 
 class AdaptivePolicy:
@@ -202,6 +203,8 @@ class Runtime:
         topology_seed: int = 0,
         shortcut: ShortcutSource | str = "random",
         lifecycle: LifecyclePolicy | None = None,
+        topology_states: bool = False,
+        topology_climb: bool = False,
     ):
         self.engine = engine
         self.budget_pool = Budget(total=budget)
@@ -261,6 +264,15 @@ class Runtime:
         # step (and once more when the run ends); deaths are logged.
         self.lifecycle = lifecycle
         self._deaths: list[tuple[str, str]] = []
+        # Topology states (Section 8): with ``topology_states`` the run's
+        # organization is an explicit adaptive state machine — every
+        # escalation is a recorded transition between named topologies,
+        # guarded by the remaining budget. ``topology_climb`` additionally
+        # lets a doubtful critic hand off to an ensemble instead of
+        # resolving (Section 33 dynamic replanning).
+        self.topology_states = topology_states
+        self.topology_climb = topology_climb
+        self._fsm: TopologyStateMachine | None = None
         # Phase 6: metacognition observes these. Each entry records the
         # uncertainty that triggered an escalation and whether it changed the
         # final answer ("overridden").
@@ -286,6 +298,13 @@ class Runtime:
         self._ensemble_expected = 0
         self._decomposition = None
         self._subtask_answers = {}
+        self._fsm = None
+        if self.topology_states and self.policy is not None:
+            self._fsm = TopologyStateMachine(
+                uncertainty_threshold=self.policy.uncertainty_threshold,
+                ensemble_margin=self.policy.ensemble_margin,
+                climb_on_critic_doubt=self.topology_climb,
+            )
 
         # Cost-aware inference hierarchy (Section 16): a consolidated skill
         # answers cheaper than any engine call, so it is consulted before
@@ -320,6 +339,21 @@ class Runtime:
                         "event": "decompose_cost",
                         "agent": "harness",
                         "content": f"{decompose_cost:.2f}",
+                    }
+                )
+
+        if self._decomposition is not None and self._fsm is not None:
+            decomposition_transition = self._fsm.begin_decomposition()
+            if decomposition_transition is not None:
+                self.trace.append(
+                    {
+                        "event": "topology",
+                        "agent": "harness",
+                        "content": (
+                            f"{decomposition_transition.source.value} -> "
+                            f"{decomposition_transition.target_name} "
+                            f"({decomposition_transition.reason})"
+                        ),
                     }
                 )
 
@@ -409,6 +443,41 @@ class Runtime:
 
                 if decision.kind is DecisionKind.ANSWER:
                     if current.role == "critic":
+                        if self._fsm is not None:
+                            verdict_transition = self._fsm.observe_verdict(
+                                uncertainty=decision.uncertainty
+                            )
+                            self.trace.append(
+                                {
+                                    "event": "topology",
+                                    "agent": current.id,
+                                    "content": (
+                                        f"{verdict_transition.source.value} -> "
+                                        f"{verdict_transition.target_name} "
+                                        f"({verdict_transition.reason})"
+                                    ),
+                                }
+                            )
+                            if verdict_transition.target is TopologyState.ENSEMBLE:
+                                # Critic doubt (Section 33): the verdict is
+                                # not trusted. One topology hands off to the
+                                # next — an ensemble seeded with the best
+                                # answer so far decides whether it survives.
+                                seed = decision.correction or decision.content
+                                members = self._climb_to_ensemble(seed)
+                                ensemble_spawned += len(members)
+                                self._escalation_log.append(
+                                    {
+                                        "mechanism": "ensemble",
+                                        "agent": current.id,
+                                        "uncertainty": decision.uncertainty,
+                                        "overridden": False,
+                                    }
+                                )
+                                self._pending_ensemble_record = (
+                                    self._escalation_log[-1]
+                                )
+                                continue
                         final, overridden = self._apply_critic_verdict(current, decision)
                         if final is not None:
                             answer = final
@@ -447,10 +516,35 @@ class Runtime:
                         if done:
                             answer = majority_vote(self._ensemble_votes)
                             margin = vote_margin(self._ensemble_votes)
-                            if (
+                            thin = (
                                 self.policy is not None
                                 and margin < self.policy.ensemble_margin
-                            ):
+                            )
+                            if self._fsm is not None:
+                                vote_transition = self._fsm.observe_vote(
+                                    margin=margin,
+                                    thin=thin,
+                                    remaining_budget=self.budget_pool.remaining,
+                                )
+                                self.trace.append(
+                                    {
+                                        "event": "topology",
+                                        "agent": current.id,
+                                        "content": (
+                                            f"{vote_transition.source.value} -> "
+                                            f"{vote_transition.target_name} "
+                                            f"({vote_transition.reason})"
+                                        ),
+                                    }
+                                )
+                                # The budget guard can refuse the verification
+                                # critic: the plurality is adopted as the best
+                                # available answer.
+                                thin = (
+                                    vote_transition.target
+                                    is TopologyState.ENSEMBLE_VERIFIED
+                                )
+                            if thin:
                                 # No real majority: the plurality may be a
                                 # coincidence of wrong samples. An independent
                                 # critic verifies it before adoption.
@@ -529,8 +623,47 @@ class Runtime:
                                     "content": f"agreement={agreement:.2f}",
                                 }
                             )
+                        mechanism = self.policy.escalation
+                        if self._fsm is not None:
+                            if consensus is not None:
+                                probe = self._fsm.begin_probe()
+                                if probe is not None:
+                                    self.trace.append(
+                                        {
+                                            "event": "topology",
+                                            "agent": current.id,
+                                            "content": (
+                                                f"{probe.source.value} -> "
+                                                f"{probe.target_name} ({probe.reason})"
+                                            ),
+                                        }
+                                    )
+                            answer_transition = self._fsm.observe_answer(
+                                uncertainty=uncertainty,
+                                agreement=agreement,
+                                escalate=escalate,
+                                mechanism=mechanism,
+                                remaining_budget=self.budget_pool.remaining,
+                            )
+                            self.trace.append(
+                                {
+                                    "event": "topology",
+                                    "agent": current.id,
+                                    "content": (
+                                        f"{answer_transition.source.value} -> "
+                                        f"{answer_transition.target_name} "
+                                        f"({answer_transition.reason})"
+                                    ),
+                                }
+                            )
+                            # The budget guard can refuse the climb: resolve
+                            # with the best answer in hand instead of starting
+                            # structure the task cannot afford (Section 17).
+                            escalate = answer_transition.target is not None
+                            if escalate:
+                                mechanism = answer_transition.target.value
                         if escalate:
-                            if self.policy.escalation == "ensemble":
+                            if mechanism == "ensemble":
                                 members = self._spawn_ensemble(current, decision)
                                 ensemble_spawned += len(members)
                                 self.trace.append(
@@ -605,6 +738,8 @@ class Runtime:
             # include_terminated=True also records agents that already
             # terminated themselves (e.g. the solver that produced the answer).
             self._reap(task, acting=None, remove=False, include_terminated=True)
+        if self._fsm is not None:
+            self._fsm.finish()
         return self._outcome(
             task,
             final_answer,
@@ -695,6 +830,7 @@ class Runtime:
             "communication_spent": self._communication_spent,
             "message_value": self._message_value,
             "escalations": list(self._escalation_log),
+            "topology": self._fsm.report() if self._fsm is not None else None,
             "edges": self.graph.edge_count(),
             "diversity": self.topology.diversity(self.agents) if self.topology else 0.0,
             "skill_used": skill_used,
@@ -797,6 +933,26 @@ class Runtime:
             self.add_agent(member)
             self.graph.connect(solver.id, member.id)
             members.append(member)
+        return members
+
+    def _climb_to_ensemble(self, seed_answer: str) -> list[Agent]:
+        """Spawn an ensemble seeded with ``seed_answer`` as the first vote.
+
+        Used by the topology state machine when a critic's verdict is not
+        trusted (Section 33): the best answer so far enters the vote and
+        fresh solvers decide whether it survives.
+        """
+        solver = self.agents[self._primary_id]
+        members = self._spawn_ensemble(
+            solver, Decision(kind=DecisionKind.ANSWER, content=seed_answer)
+        )
+        self.trace.append(
+            {
+                "event": "topology_climb",
+                "agent": solver.id,
+                "content": seed_answer[:200],
+            }
+        )
         return members
 
     def _spawn_composer(self) -> Agent:
