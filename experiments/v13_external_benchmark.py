@@ -9,6 +9,9 @@ self-served model and compares:
                     critic, regardless of uncertainty
     C: adaptive   — the Harness: uncertainty-gated critics/ensembles,
                     self-consistency probes, budget accounting
+    D: topology   — (optional, --topology) the adaptive policy run through
+                    the topology state machine: named states, adaptive
+                    transitions, budget guard, critic-doubt climb
 
 Scoring is the standard GSM8K convention: the model's answer is the last
 number it produced, compared numerically to the gold answer.
@@ -111,13 +114,21 @@ def run_harness(
     policy: AdaptivePolicy | None,
     budget: float,
     score,
+    topology_states: bool = False,
+    topology_climb: bool = False,
 ) -> dict:
-    runtime = Runtime(engine, budget=budget, policy=policy)
+    runtime = Runtime(
+        engine,
+        budget=budget,
+        policy=policy,
+        topology_states=topology_states,
+        topology_climb=topology_climb,
+    )
     started = time.perf_counter()
     outcome = runtime.run(make_task(task.question + PROMPT_SUFFIX, budget=budget), max_steps=20)
     latency_ms = (time.perf_counter() - started) * 1000.0
     answer = (outcome.get("answer") or "").strip()
-    return {
+    row = {
         "baseline": name,
         "answer": answer,
         "quality": score(answer, task.gold),
@@ -129,6 +140,12 @@ def run_harness(
         "resamples": outcome.get("resamples", 0),
         "task_state": outcome.get("task_state"),
     }
+    topology = outcome.get("topology")
+    if topology:
+        row["topology_path"] = " -> ".join(topology["path"])
+        row["topology_level"] = topology["level"]
+        row["budget_guarded"] = topology["budget_guarded"]
+    return row
 
 
 def _error_row(name: str, exc: Exception) -> dict:
@@ -273,6 +290,13 @@ def main() -> None:
         "--retry-errors",
         action="store_true",
         help="on resume, re-run tasks whose rows include an endpoint error",
+    )
+    parser.add_argument(
+        "--topology",
+        action="store_true",
+        help="add a fourth baseline D that runs the adaptive policy through "
+        "the topology state machine (named states, budget guard, "
+        "critic-doubt climb); each D row records the walked path",
     )
     parser.add_argument(
         "--save-path",
@@ -443,15 +467,37 @@ def main() -> None:
             except Exception as exc:  # noqa: BLE001 - keep a long run alive
                 print(f"  C: adaptive  FAILED: {str(exc)[:100]}")
                 runs.append(_error_row("C: adaptive", exc))
+            if args.topology:
+                try:
+                    runs.append(
+                        run_harness(
+                            engine,
+                            task,
+                            name="D: topology",
+                            policy=adaptive_policy,
+                            budget=args.budget,
+                            score=score,
+                            topology_states=True,
+                            topology_climb=True,
+                        )
+                    )
+                except Exception as exc:  # noqa: BLE001 - keep a long run alive
+                    print(f"  D: topology  FAILED: {str(exc)[:100]}")
+                    runs.append(_error_row("D: topology", exc))
             for row in runs:
                 row["task_id"] = task.task_id
                 row["gold"] = task.gold
                 rows.append(row)
+                path_note = (
+                    f"  path: {row['topology_path']}"
+                    if row.get("topology_path")
+                    else ""
+                )
                 print(
                     f"  {row['baseline']:<12} q={row['quality']:.0f} "
                     f"cost={row['cost']:6.2f} tokens={row['tokens']:6d} "
                     f"critics={row['critics']} resamples={row['resamples']}  "
-                    f"answer: {row['answer'][:60]!r}"
+                    f"answer: {row['answer'][:60]!r}{path_note}"
                 )
             save_state(time.perf_counter() - started + resumed_elapsed)
     except KeyboardInterrupt:
