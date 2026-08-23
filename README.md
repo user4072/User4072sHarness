@@ -171,6 +171,7 @@ Each phase has a demonstration experiment under `experiments/`:
 | v12 (§39) | The runtime as an adaptive graph cellular automaton | `python -m experiments.v12_cellular` |
 | v13 (external) | Real benchmarks (GSM8K, MMLU, BFCL, LiveBench) against any external model API | `python -m experiments.v13_external_benchmark --model gpt-4o-mini --limit 25` |
 | v14 (§8/§33) | Organization as an adaptive topology state machine | `python -m experiments.v14_topology_states` |
+| v15 (FormalMATH) | Verification-gated theorem proving: the Lean kernel as a perfect critic | `python -m experiments.v15_formalmath --model Goedel-Prover-V2-8B.Q8_0 --limit 10 --domain-contains Prealgebra` |
 
 `v0` also supports `--mock-mode silent` to simulate a protocol-ignoring model
 and force the self-consistency fallback. Policy knobs for that path:
@@ -351,6 +352,34 @@ their published convention. LiveBench's reasoning categories are public on
 the HF datasets server (used here); its coding category needs an execution
 sandbox and is excluded.
 
+### Formal theorem proving (FormalMATH-Bench, local prover + Lean kernel)
+
+`v15` is the cleanest demonstration of the Harness idea: on Lean4 theorem
+proving the critic is not another LLM but the **Lean kernel itself** — a
+perfect, free, hallucination-free verifier. The Harness becomes
+verification-gated adaptive sampling over a frozen prover model
+(`Goedel-Prover-V2-8B.Q8_0` via Ollama).
+
+For each theorem the same generation loop feeds three paired baselines:
+
+- **A** = pass@1 (accept only the first sample),
+- **B** = pass@K best-of-K (always draw the full budget of K samples),
+- **C** = adaptive (stop at the first sample the kernel verifies).
+
+Because every sample is checked as it arrives, A/B/C are perfectly paired
+on identical samples — the comparison isolates the *policy*, not the model.
+
+On a 10-theorem Prealgebra slice (K=8) the adaptive gate matched best-of-8
+prove rate while using roughly half the samples on the theorems it proved
+(early pilot: pass@1 0.30, pass@8 0.80, adaptive 0.80 at ~52% of B's
+samples). A full Prealgebra run is in progress; final numbers land in
+`results/v15_formalmath_easy10.md` and the paper once it completes.
+
+Setup (one-time): `lean_env/repl` is `leanprover-community/repl` pinned at
+`adbbfcb` with Lean v4.11.0 (elan) and a built Mathlib environment; the
+verifier (`ach/inference/lean_repl.py`) drives a long-lived REPL subprocess
+and accepts a proof only when the kernel reports no errors and no `sorry`.
+
 ### Why silent mode only matches (not beats) the fixed pipeline
 
 The mock's silent regime is adversarial by design: hard tasks (error 0.85)
@@ -367,6 +396,8 @@ self-reports, or real models whose errors are more independent).
 
 ## Roadmap
 
-All phases of Section 49 are implemented. Current work: finishing the
-overnight evaluation (MMLU-100 resume, LiveBench-50), then a second model
-for the model-agnosticism claim and a paper draft (see `paper/`).
+All phases of Section 49 are implemented. Current work: FormalMATH-Bench
+proving runs with the local Goedel prover (v15), finishing the overnight
+API evaluation (MMLU-100 retry, stratified LiveBench-50, topology pilot
+via `scripts/run_api_finish.py`), then GitHub publication and the paper
+draft (see `paper/`).
