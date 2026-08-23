@@ -80,6 +80,54 @@ def generate_sample(engine: OllamaEngine, task: FormalMATHTask) -> dict:
     }
 
 
+def difficulty_filter(name: str):
+    """Predicate selecting one difficulty slice of FormalMATH-Lite.
+
+    The dataset has no explicit difficulty label, so slices are defined by
+    domain/source, which are strong difficulty proxies:
+
+      easy   — Prealgebra domains (the slice Goedel-Prover solves well)
+      hard   — competition sources (aime, hardmath)
+      medium — everything else (algebra, word problems, calculus, ...)
+    """
+    if name == "easy":
+        return lambda t: "Prealgebra" in t.domain
+    if name == "hard":
+        return lambda t: t.source in ("aime", "hardmath")
+    if name == "medium":
+        return lambda t: (
+            "Prealgebra" not in t.domain and t.source not in ("aime", "hardmath")
+        )
+    raise ValueError(f"unknown difficulty slice: {name!r}")
+
+
+def stratified_sample(
+    tasks: list[FormalMATHTask], limit: int
+) -> list[FormalMATHTask]:
+    """Deterministic round-robin across sources.
+
+    Keeps the sampled slice representative of the source mix instead of
+    taking the first ``limit`` rows (which would over-represent whichever
+    source comes first in the dataset).
+    """
+    if limit <= 0 or limit >= len(tasks):
+        return list(tasks)
+    by_source: dict[str, list[FormalMATHTask]] = {}
+    for task in sorted(tasks, key=lambda t: (t.source, t.task_id)):
+        by_source.setdefault(task.source, []).append(task)
+    picked: list[FormalMATHTask] = []
+    queues = {s: list(q) for s, q in by_source.items()}
+    while len(picked) < limit:
+        progressed = False
+        for source in sorted(queues):
+            if queues[source] and len(picked) < limit:
+                picked.append(queues[source].pop(0))
+                progressed = True
+        if not progressed:
+            break
+    return picked
+
+
 def run_theorem(
     engine: OllamaEngine,
     verifier: LeanReplVerifier,
@@ -112,6 +160,7 @@ def run_theorem(
         "task_id": task.task_id,
         "theorem_name": task.theorem_name,
         "domain": task.domain,
+        "source": task.source,
         "samples": samples,
         "n_samples": len(samples),
         "first_success": first_success,
@@ -143,6 +192,7 @@ def summarize(records: list[dict], budget_k: int) -> dict:
     per_sample_tokens = total_tokens / samples_c if samples_c else 0.0
     return {
         "theorems": n,
+        "errors": sum(1 for r in records if r.get("error")),
         "budget_k": budget_k,
         "pass_at_1": round(rate("A"), 4),
         "pass_at_k_fixed": round(rate("B"), 4),
@@ -183,7 +233,26 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", default="Goedel-Prover-V2-8B.Q8_0")
     parser.add_argument("--base-url", default="http://localhost:11434")
-    parser.add_argument("--limit", type=int, default=10)
+    parser.add_argument(
+        "--limit",
+        type=int,
+        default=10,
+        help="max theorems to run; 0 means all theorems in the slice",
+    )
+    parser.add_argument(
+        "--difficulty",
+        choices=("easy", "medium", "hard"),
+        default=None,
+        help="run a difficulty slice (easy=Prealgebra domains, "
+        "hard=aime/hardmath sources, medium=the rest); implies "
+        "--all-contexts. medium is sampled round-robin across sources.",
+    )
+    parser.add_argument(
+        "--all-contexts",
+        action="store_true",
+        help="do not filter by import context (load every distinct "
+        "context into the REPL, amortized by grouping)",
+    )
     parser.add_argument("--budget-k", type=int, default=8)
     parser.add_argument("--timeout", type=float, default=600.0)
     parser.add_argument("--check-timeout", type=float, default=300.0)
@@ -191,6 +260,12 @@ def main() -> int:
         "--output",
         default=None,
         help="checkpoint JSON (default: results/v15_formalmath_<model>.json)",
+    )
+    parser.add_argument(
+        "--resume-from",
+        default=None,
+        help="seed the checkpoint from another v15 results file (records "
+        "already proved there are reused, not regenerated)",
     )
     parser.add_argument(
         "--contexts",
@@ -213,12 +288,22 @@ def main() -> int:
 
     contexts = [c.replace("\\n", "\n") for c in args.contexts.split(",")]
     tasks = load_formalmath(limit=None)
-    selected = [t for t in tasks if t.context in contexts]
-    if args.domain_contains:
-        selected = [t for t in selected if args.domain_contains in t.domain]
-    if args.source:
-        selected = [t for t in selected if t.source == args.source]
-    selected = selected[: args.limit]
+    if args.difficulty:
+        selected = [t for t in tasks if difficulty_filter(args.difficulty)(t)]
+        if args.difficulty == "medium":
+            selected = stratified_sample(selected, args.limit)
+        elif args.limit > 0:
+            selected = selected[: args.limit]
+    else:
+        selected = tasks if args.all_contexts else [
+            t for t in tasks if t.context in contexts
+        ]
+        if args.domain_contains:
+            selected = [t for t in selected if args.domain_contains in t.domain]
+        if args.source:
+            selected = [t for t in selected if t.source == args.source]
+        if args.limit > 0:
+            selected = selected[: args.limit]
     if not selected:
         print("no theorems match the requested contexts")
         return 1
@@ -229,8 +314,14 @@ def main() -> int:
     )
     out_path.parent.mkdir(parents=True, exist_ok=True)
     done: dict[str, dict] = {}
+    if args.resume_from and Path(args.resume_from).exists():
+        seeded = json.loads(Path(args.resume_from).read_text("utf-8"))
+        done = {r["task_id"]: r for r in seeded}
+        print(f"seeding from {args.resume_from}: {len(done)} theorems")
     if out_path.exists():
-        done = {r["task_id"]: r for r in json.loads(out_path.read_text("utf-8"))}
+        done.update(
+            {r["task_id"]: r for r in json.loads(out_path.read_text("utf-8"))}
+        )
         print(f"resuming: {len(done)} theorems already in {out_path}")
 
     engine = make_engine(args.model, args.base_url, timeout=args.timeout)
@@ -251,11 +342,27 @@ def main() -> int:
             print(f"loading context for {len(group)} theorems: {context!r}")
             verifier.load_context(context)
             for task in group:
-                if task.task_id in done:
+                existing = done.get(task.task_id)
+                if existing is not None and not existing.get("error"):
                     print(f"  skip {task.theorem_name} (done)")
                     continue
                 t0 = time.time()
-                record = run_theorem(engine, verifier, task, args.budget_k)
+                try:
+                    record = run_theorem(engine, verifier, task, args.budget_k)
+                except Exception as exc:  # noqa: BLE001 - keep long runs alive
+                    print(f"  {task.theorem_name}: ERROR {str(exc)[:150]}")
+                    record = {
+                        "task_id": task.task_id,
+                        "theorem_name": task.theorem_name,
+                        "domain": task.domain,
+                        "source": task.source,
+                        "samples": [],
+                        "n_samples": 0,
+                        "first_success": None,
+                        "outcomes": {"A": False, "B": False, "C": False},
+                        "tokens": 0,
+                        "error": str(exc)[:200],
+                    }
                 done[task.task_id] = record
                 out_path.write_text(
                     json.dumps(list(done.values()), ensure_ascii=False, indent=1),
