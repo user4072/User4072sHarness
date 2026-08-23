@@ -31,6 +31,7 @@ class OllamaEngine(InferenceEngine):
         token_cost: float = 0.0,
         fixed_cost: float = 1.0,
         response_format: str | None = None,
+        extra_payload: dict[str, Any] | None = None,
         **options: Any,
     ):
         self.model = model
@@ -41,6 +42,10 @@ class OllamaEngine(InferenceEngine):
         self.fixed_cost = fixed_cost
         # "json" forces valid JSON output on Ollama; None leaves the model free.
         self.response_format = response_format
+        # Extra top-level request fields, e.g. {"template": "{{ .Prompt }}"}
+        # to force raw completion mode on chat-templated GGUFs, or
+        # {"keep_alive": "60m"} to hold the model in VRAM across calls.
+        self.extra_payload = dict(extra_payload or {})
         self.extra_options = options
 
     def infer(
@@ -57,6 +62,7 @@ class OllamaEngine(InferenceEngine):
                 "num_predict": self._resolve_num_predict(budget),
                 **self.extra_options,
             },
+            **self.extra_payload,
         }
         fmt = response_format if response_format is not None else self.response_format
         if fmt is not None:

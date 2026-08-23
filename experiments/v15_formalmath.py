@@ -48,13 +48,22 @@ from experiments.benchmarks.formalmath import (
 
 
 def make_engine(model: str, base_url: str, *, timeout: float) -> OllamaEngine:
-    """Raw-completion prover engine with the official sampling parameters."""
+    """Raw-completion prover engine with the official sampling parameters.
+
+    Prover GGUFs (e.g. Goedel-Prover-V2) ship with a chat template, which
+    turns code-completion prompts into chat messages and elicits markdown
+    prose instead of tactics. Overriding the template with the identity
+    ``{{ .Prompt }}`` restores the raw completion mode the official
+    FormalMATH pipeline uses (vLLM, no template). ``keep_alive`` holds the
+    model in VRAM across the verification gaps between samples.
+    """
     return OllamaEngine(
         model=model,
         base_url=base_url,
         response_format=None,  # proofs are code, not JSON
         num_predict=2048,
         timeout=timeout,
+        extra_payload={"template": "{{ .Prompt }}", "keep_alive": "60m"},
         temperature=1.0,
         top_p=0.95,
     )
