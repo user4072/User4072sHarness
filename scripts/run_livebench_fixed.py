@@ -34,7 +34,7 @@ import sys
 import time
 from pathlib import Path
 
-WAIT_PID = 19588
+WAIT_PID = 17068  # retry watcher restarted 2026-08-23 (was 19588)
 MAX_PASSES = 4
 POLL_SECONDS = 60
 
