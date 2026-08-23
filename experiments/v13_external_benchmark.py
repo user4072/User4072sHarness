@@ -390,7 +390,10 @@ def main() -> None:
         engine = OllamaEngine(
             model=args.model,
             base_url=args.base_url or "http://localhost:11434",
-            response_format="json",
+            # No format constraint: small local models emit empty `{}` when
+            # Ollama's json constraint fights a "just the number" prompt.
+            # Scoring extracts answers tolerantly from free text.
+            response_format=None,
             num_predict=args.max_tokens,
         )
     estimator = SelfConsistencyEstimator(samples=args.samples)

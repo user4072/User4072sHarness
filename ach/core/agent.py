@@ -189,7 +189,10 @@ class Agent:
 
     def reason(self, budget: float | None = None) -> Decision:
         prompt = self._build_prompt()
-        result = self.engine.infer(prompt, budget=budget, response_format="json")
+        # response_format is left to the engine default: the prompt itself
+        # specifies the JSON protocol, and small local models degenerate
+        # (empty objects) when Ollama's format constraint fights the prompt.
+        result = self.engine.infer(prompt, budget=budget)
         self.stats = _merge_stats(self.stats, result.stats)
         decision = parse_decision(result.text, reasoning=result.reasoning)
         self.history.append(decision)
@@ -208,7 +211,7 @@ class Agent:
         accumulated in ``stats`` so budget accounting stays honest.
         """
         prompt = self._build_prompt()
-        result = self.engine.infer(prompt, budget=budget, response_format="json")
+        result = self.engine.infer(prompt, budget=budget)
         self.stats = _merge_stats(self.stats, result.stats)
         decision = parse_decision(result.text, reasoning=result.reasoning)
         self.samples.append(decision)
