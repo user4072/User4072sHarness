@@ -1,22 +1,19 @@
-"""Run everything that is still missing from the evaluation, in order.
+"""Finish the qwen/qwen3.8-max-free API evaluation (TokenRouter endpoint).
 
-Written when the PC had to shut down mid-evaluation (2026-08-23 ~12:45).
+The local-model work lives in scripts/run_llama_local.py (llama3.2:3b) —
+this script only does the API work that was interrupted on 2026-08-23.
 Every step checkpoints per task and is retried with --resume
---retry-errors, so this script itself can also be killed and restarted at
-any time without losing finished work.
+--retry-errors, so it can be killed and restarted without losing work.
 
-Phase 1 (local, gemma3:4b via Ollama - free, runs without an API key):
-  - GSM8K-10 topology pilot   (resume: 5/10 tasks done)
-  - GSM8K-100 --topology
-  - MMLU-100  --topology
+Steps (needs TOKENROUTER_KEY in the environment; 10 req/min quota, so run
+only when no other API job is active):
 
-Phase 2 (API, qwen/qwen3.8-max-free via TokenRouter, needs TOKENROUTER_KEY):
-  - retry passes over the four overnight checkpoints until clean
-    (MMLU-100 had 16 error tasks, LiveBench-50 had 2 errors + 8 missing)
-  - LiveBench-50 STRATIFIED (--stratify --max-tokens 2048)
-  - GSM8K-10 topology pilot
-  - GSM8K-100 --topology
-  - MMLU-100  --topology
+  1. Retry passes over the four overnight checkpoints until clean
+     (MMLU-100 had 16 error tasks, LiveBench-50 had 2 errors + 8 missing).
+  2. LiveBench-50 STRATIFIED (--stratify --max-tokens 2048).
+  3. GSM8K-10 topology pilot (--topology).
+  4. GSM8K-100 --topology (baseline D at scale).
+  5. MMLU-100  --topology (baseline D at scale).
 
 Usage (from the repo root, detached on Windows):
 
@@ -42,11 +39,9 @@ RESULTS = Path("results")
 MAX_PASSES = 4
 MAX_RETRY_PASSES = 5
 
-GEMMA = "gemma3:4b"
 QWEN = "qwen/qwen3.8-max-free"
 BASE_URL = "https://api.tokenrouter.com/v1"
 
-GEMMA_COMMON = ["--engine", "ollama", "--model", GEMMA, "--include-fixed"]
 QWEN_COMMON = [
     "--model", QWEN, "--base-url", BASE_URL,
     "--api-key-env", "TOKENROUTER_KEY", "--include-fixed",
@@ -60,31 +55,20 @@ OVERNIGHT_FILES = [
     "results/v13_livebench_qwen3.8-max-free_run50.json",
 ]
 
-# (name, benchmark, limit, checkpoint file, extra args, common args)
-GEMMA_STEPS = [
-    ("gemma GSM8K-10 topo pilot", "gsm8k", 10,
-     "v13_gsm8k_topology_pilot10_gemma3_4b.json",
-     ["--max-tokens", "2048", "--topology"], GEMMA_COMMON),
-    ("gemma GSM8K-100 topo", "gsm8k", 100,
-     "v13_gsm8k_topology100_gemma3_4b.json",
-     ["--max-tokens", "2048", "--topology"], GEMMA_COMMON),
-    ("gemma MMLU-100 topo", "mmlu", 100,
-     "v13_mmlu_topology100_gemma3_4b.json",
-     ["--topology"], GEMMA_COMMON),
-]
+# (name, benchmark, limit, checkpoint file, extra args)
 QWEN_STEPS = [
     ("qwen LiveBench-50 stratified", "livebench", 50,
      "v13_livebench_stratified50_qwen3.8-max-free.json",
-     ["--stratify", "--max-tokens", "2048"], QWEN_COMMON),
+     ["--stratify", "--max-tokens", "2048"]),
     ("qwen GSM8K-10 topo pilot", "gsm8k", 10,
      "v13_gsm8k_topology_pilot10.json",
-     ["--max-tokens", "2048", "--topology"], QWEN_COMMON),
+     ["--max-tokens", "2048", "--topology"]),
     ("qwen GSM8K-100 topo", "gsm8k", 100,
      "v13_gsm8k_topology100_qwen3.8-max-free.json",
-     ["--max-tokens", "2048", "--topology"], QWEN_COMMON),
+     ["--max-tokens", "2048", "--topology"]),
     ("qwen MMLU-100 topo", "mmlu", 100,
      "v13_mmlu_topology100_qwen3.8-max-free.json",
-     ["--topology"], QWEN_COMMON),
+     ["--topology"]),
 ]
 
 
@@ -103,11 +87,11 @@ def error_tasks(path: Path) -> int:
 
 
 def run_step(log, name: str, benchmark: str, limit: int, checkpoint: str,
-             extra: list[str], common: list[str]) -> bool:
+             extra: list[str]) -> bool:
     out = RESULTS / checkpoint
     base = [
         sys.executable, "-m", "experiments.v13_external_benchmark",
-        "--benchmark", benchmark, "--limit", str(limit), *common, *extra,
+        "--benchmark", benchmark, "--limit", str(limit), *QWEN_COMMON, *extra,
     ]
     for pass_no in range(1, MAX_PASSES + 1):
         cmd = base + (["--resume", str(out), "--retry-errors"]
@@ -129,41 +113,33 @@ def main() -> int:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
+    if not os.environ.get("TOKENROUTER_KEY"):
+        print("TOKENROUTER_KEY is not set; refusing to start.", flush=True)
+        return 1
     RESULTS.mkdir(parents=True, exist_ok=True)
     log_path = RESULTS / "remaining.log"
     with log_path.open("a", encoding="utf-8", buffering=1) as log:
-        say(log, "remaining-work chain starting")
+        say(log, "qwen API finish chain starting")
         failures: list[str] = []
 
-        # Phase 1: local gemma topology runs (no API key needed).
-        for name, benchmark, limit, checkpoint, extra, common in GEMMA_STEPS:
-            if not run_step(log, name, benchmark, limit, checkpoint,
-                            extra, common):
+        for pass_no in range(1, MAX_RETRY_PASSES + 1):
+            left = sum(max(0, error_tasks(Path(p)))
+                       for p in OVERNIGHT_FILES)
+            if left == 0:
+                say(log, "all four overnight checkpoints already clean")
+                break
+            say(log, f"RETRY PASS {pass_no}: {left} error task(s) "
+                f"remain; launching overnight runner")
+            proc = subprocess.run(
+                [sys.executable, "scripts/run_overnight.py"])
+            say(log, f"RETRY PASS {pass_no} done (exit "
+                f"{proc.returncode})")
+
+        for name, benchmark, limit, checkpoint, extra in QWEN_STEPS:
+            if not run_step(log, name, benchmark, limit, checkpoint, extra):
                 failures.append(name)
 
-        # Phase 2: TokenRouter work (shared 10 req/min quota).
-        if not os.environ.get("TOKENROUTER_KEY"):
-            say(log, "TOKENROUTER_KEY not set - skipping the qwen API phase")
-        else:
-            for pass_no in range(1, MAX_RETRY_PASSES + 1):
-                left = sum(max(0, error_tasks(Path(p)))
-                           for p in OVERNIGHT_FILES)
-                if left == 0:
-                    say(log, "all four overnight checkpoints already clean")
-                    break
-                say(log, f"RETRY PASS {pass_no}: {left} error task(s) "
-                    f"remain; launching overnight runner")
-                proc = subprocess.run(
-                    [sys.executable, "scripts/run_overnight.py"])
-                say(log, f"RETRY PASS {pass_no} done (exit "
-                    f"{proc.returncode})")
-            for name, benchmark, limit, checkpoint, extra, common \
-                    in QWEN_STEPS:
-                if not run_step(log, name, benchmark, limit, checkpoint,
-                                extra, common):
-                    failures.append(name)
-
-        say(log, f"remaining-work chain done: {len(failures)} failed "
+        say(log, f"qwen API finish chain done: {len(failures)} failed "
             f"step(s): {failures or 'none'}")
     return 1 if failures else 0
 
