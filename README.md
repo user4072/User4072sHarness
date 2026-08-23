@@ -369,11 +369,19 @@ For each theorem the same generation loop feeds three paired baselines:
 Because every sample is checked as it arrives, A/B/C are perfectly paired
 on identical samples — the comparison isolates the *policy*, not the model.
 
-On a 10-theorem Prealgebra slice (K=8) the adaptive gate matched best-of-8
-prove rate while using roughly half the samples on the theorems it proved
-(early pilot: pass@1 0.30, pass@8 0.80, adaptive 0.80 at ~52% of B's
-samples). A full Prealgebra run is in progress; final numbers land in
-`results/v15_formalmath_easy10.md` and the paper once it completes.
+**Results (Prealgebra slice, n=39, K=8)** — `results/v15_formalmath_easy10.md`:
+
+| Policy | Prove rate | Avg samples | Avg tokens |
+| ------ | ---------- | ----------- | ---------- |
+| A pass@1 | 0.205 | 1.00 | — |
+| B pass@8 (always full budget) | 0.769 | 8.00 | ~11903 (extrapolated) |
+| C adaptive (stop at first verified) | **0.769** | **4.46** | **6638** |
+
+The verification gate matches best-of-8 proving power (0.769) while drawing
+44.2% fewer samples — the saved samples are exactly the budget a full
+Harness reallocates to unsolved theorems. For balance: a pilot on the five
+hardest (non-Prealgebra, inequality) theorems proved 0/5 at K=4 — where the
+prover cannot produce a valid proof in K draws, no policy rescues it.
 
 Setup (one-time): `lean_env/repl` is `leanprover-community/repl` pinned at
 `adbbfcb` with Lean v4.11.0 (elan) and a built Mathlib environment; the
