@@ -198,11 +198,27 @@ def main() -> int:
         help="comma-separated import contexts to include (default: the "
         "plain Mathlib context only, which covers most Lite theorems)",
     )
+    parser.add_argument(
+        "--domain-contains",
+        default=None,
+        help="keep only theorems whose domain contains this substring "
+        "(e.g. 'Prealgebra' for the easier slice)",
+    )
+    parser.add_argument(
+        "--source",
+        default=None,
+        help="keep only theorems from this source (omni, blue_prove, ...)",
+    )
     args = parser.parse_args()
 
     contexts = [c.replace("\\n", "\n") for c in args.contexts.split(",")]
     tasks = load_formalmath(limit=None)
-    selected = [t for t in tasks if t.context in contexts][: args.limit]
+    selected = [t for t in tasks if t.context in contexts]
+    if args.domain_contains:
+        selected = [t for t in selected if args.domain_contains in t.domain]
+    if args.source:
+        selected = [t for t in selected if t.source == args.source]
+    selected = selected[: args.limit]
     if not selected:
         print("no theorems match the requested contexts")
         return 1
