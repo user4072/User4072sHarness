@@ -127,6 +127,10 @@ class LemmaProposer:
         prompt = _DECOMPOSE_PROMPT.replace("{declaration}", root_statement.strip())
         prompt = prompt.replace("{max_width}", str(self.max_width))
         prompt = prompt.replace("{min_width}", str(min(self.min_width, self.max_width)))
-        result = self.engine.infer(prompt, budget=self.budget, response_format="json")
+        # response_format is left to the engine default: the prompt itself
+        # specifies the JSON protocol, and the local prover degenerates when
+        # Ollama's format constraint fights a completion-tuned model
+        # (same reasoning as commit 477210c for chat agents).
+        result = self.engine.infer(prompt, budget=self.budget)
         self.last_tokens = result.stats.total_tokens
         return parse_lemma_reply(result.text, base_name=base, max_width=self.max_width)
