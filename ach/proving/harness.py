@@ -1,0 +1,553 @@
+"""Verification-gated proof DAG orchestration (Sections 7, 17, 20, 21, 27, 32, 33).
+
+The ProofHarness turns one theorem into a run of the multi-state DAG:
+
+    skill lookup          cached kernel-verified proof reused (Section 16 bottom)
+    direct sampling       k flat prover calls, kernel-gated as they arrive;
+                          this stream defines baselines A/B/C exactly as v15
+    decomposition         on failure the engine proposes auxiliary lemmas,
+                          each becoming a DAG node (Sections 21, 25, 32)
+    frontier scheduling   ready nodes are proved shallowest-first under a
+                          shared budget (Sections 17-18); a node that cannot
+                          be paid for is pruned, not started (Section 27)
+    composition           a parent is verified against its proved children as
+                          ONE kernel command block, so soundness is checked,
+                          never assumed
+    consolidation         every proved node enters the lemma library
+
+Structure is spent only where flat sampling failed (Section 20): easy
+theorems never leave the root. Every structural decision is attributable:
+the sampler and the decomposer share one frozen engine, and every sample and
+planning call is counted in one budget pool.
+
+The verifier must already hold the theorem's import context (``load_context``);
+the experiment batches theorems by context so each expensive Mathlib load is
+amortized across the whole group.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from ach.core.energy import energy
+from ach.inference.base import InferenceEngine
+from ach.inference.lean_repl import LeanReplVerifier
+from ach.proving.dag import NodeStatus, ProofDAG, ProofNode
+from ach.proving.decomposer import LemmaProposer
+from ach.proving.library import LemmaLibrary
+from ach.proving.states import ProofStateMachine
+from ach.proving.syntax import (
+    body_after_by,
+    clean_completion,
+    join_declarations,
+    signature_key,
+)
+from ach.scheduling.resource_manager import Budget
+from ach.topology.similarity import similarity
+
+# Same official completion prompt as experiments.benchmarks.formalmath;
+# duplicated here so the ach package does not import from experiments.
+PROMPT_PREFIX = "\nComplete the following Lean 4 code:\n```lean4\n"
+
+
+class ProofHarness:
+    """Runs one theorem through skill reuse, sampling, and lemma decomposition."""
+
+    def __init__(
+        self,
+        engine: InferenceEngine,
+        verifier: LeanReplVerifier,
+        *,
+        total_budget: float = 24.0,
+        sample_cost: float = 1.0,
+        plan_cost: float = 1.0,
+        skill_cost: float = 0.1,
+        k_direct: int = 8,
+        node_samples: int = 4,
+        max_width: int = 4,
+        max_depth: int = 1,
+        library: LemmaLibrary | None = None,
+        proposer: LemmaProposer | None = None,
+        premise_similarity: float = 0.0,
+        max_extra_premises: int = 2,
+    ):
+        if k_direct < 1:
+            raise ValueError("k_direct must be at least 1")
+        if node_samples < 1:
+            raise ValueError("node_samples must be at least 1")
+        if max_width < 2:
+            raise ValueError("max_width must be at least 2")
+        if max_depth < 0:
+            raise ValueError("max_depth must be non-negative")
+        if not 0.0 <= premise_similarity <= 1.0:
+            raise ValueError("premise_similarity must be in [0, 1]")
+        self.engine = engine
+        self.verifier = verifier
+        self.library = library
+        self.total_budget = total_budget
+        self.sample_cost = sample_cost
+        self.plan_cost = plan_cost
+        self.skill_cost = skill_cost
+        self.k_direct = k_direct
+        self.node_samples = node_samples
+        self.max_width = max_width
+        self.max_depth = max_depth
+        self.proposer = proposer or LemmaProposer(engine, max_width=max_width)
+        # Section 9.2 similarity interaction between proof nodes: proved
+        # lemmas may be offered as extra premises to unrelated open goals.
+        # Off by default — every extra premise is elaborated on every kernel
+        # check, so the kernel-time cost must be worth it.
+        self.premise_similarity = premise_similarity
+        self.max_extra_premises = max_extra_premises
+
+    # -- public API -------------------------------------------------------
+
+    def solve(
+        self,
+        *,
+        context: str,
+        statement: str,
+        task_id: str = "",
+        theorem_name: str = "",
+        domain: str = "",
+        source: str = "",
+    ) -> dict[str, Any]:
+        """Prove one theorem; returns a record for checkpointing/summaries."""
+        pool = Budget(total=self.total_budget)
+        sm = ProofStateMachine()
+        # Proposition signature -> node id, so a re-proposed lemma links to
+        # the node that already owns it (Section 26 merge) instead of being
+        # sampled twice. Root included: a lemma restating the goal is dropped.
+        sig_index: dict[str, str] = {}
+        state = {
+            "tokens": 0,
+            "plan_calls": 0,
+            "guards": [],
+            "library_hits": 0,
+            "samples": 0,
+            "merges": 0,
+            "sm": sm,
+            "sig_index": sig_index,
+        }
+        record = {
+            "task_id": task_id,
+            "theorem_name": theorem_name,
+            "domain": domain,
+            "source": source,
+            "statement": " ".join(statement.split())[:200],
+            "outcomes": {"A": False, "B": False, "C": False, "D": False},
+            "skill_hit": False,
+            "library_hits": 0,
+            "direct": {"n_samples": 0, "first_success": None},
+            "dag": None,
+            "structure": "failed",
+            "samples": 0,
+            "tokens": 0,
+            "plan_calls": 0,
+            "merges": 0,
+            "budget_spent": 0.0,
+            "guards": [],
+            "states": sm.report(),
+            "energy_terms": None,
+            "energy": None,
+        }
+
+        if self._try_skill(state, record, pool, context, statement):
+            record["skill_hit"] = True
+            record["structure"] = "skill"
+            record["outcomes"]["D"] = True
+            sm.resolve("skill_reused", key=state.get("skill_key", ""))
+            return self._finalize(record, state, pool, unresolved=0.0, size=1)
+
+        if self._direct_phase(state, record, pool, context, statement):
+            record["structure"] = "sampling"
+            sm.resolve("kernel_verified", flat_samples=record["direct"]["n_samples"])
+            return self._finalize(record, state, pool, unresolved=0.0, size=1)
+
+        dag = ProofDAG()
+        dag.add(ProofNode(id="root", statement=statement, depth=0))
+        root_key = signature_key(statement)
+        if root_key is not None:
+            sig_index[root_key] = "root"
+        self._solve_node(dag, dag.root, context, record, state, pool)
+        record["dag"] = dag.to_dict()
+        solved = dag.root.status is NodeStatus.PROVED
+        record["outcomes"]["D"] = solved
+        record["structure"] = "decomposition" if len(dag.nodes) > 1 else "sampling"
+        proved = sum(
+            1 for n in dag.nodes.values() if n.status is NodeStatus.PROVED
+        )
+        unresolved = 1.0 - (proved / len(dag.nodes))
+        if solved:
+            sm.resolve("kernel_verified", composed=True)
+        elif state["guards"]:
+            sm.resolve("budget_guard", tags=list(state["guards"]))
+        elif state["plan_calls"] and len(dag.nodes) == 1:
+            sm.resolve("planner_unhelpful")
+        else:
+            sm.resolve("unsolved", size=len(dag.nodes))
+        return self._finalize(record, state, pool, unresolved=unresolved, size=len(dag.nodes))
+
+    # -- phases -------------------------------------------------------------
+
+    def _try_skill(
+        self,
+        state: dict[str, Any],
+        record: dict[str, Any],
+        pool: Budget,
+        context: str,
+        statement: str,
+    ) -> bool:
+        """Reuse a stored kernel-verified proof, re-checked before trusting it."""
+        if self.library is None:
+            return False
+        entry = self.library.lookup(context, statement)
+        if entry is None:
+            return False
+        if not self._charge(pool, self.skill_cost, record, state, tag="skill"):
+            return False
+        state["library_hits"] += 1
+        key = entry["key"]
+        check = self.verifier.check(entry["proof_text"])
+        self.library.record_use(key, check.verified)
+        if not check.verified:
+            # A stored block that no longer verifies is dead weight; drop it
+            # instead of paying for the same rejection on every later task.
+            self.library.remove(key)
+            return False
+        state["skill_key"] = key
+        state["sm"].begin_skill(key=key)
+        return True
+
+    def _direct_phase(
+        self,
+        state: dict[str, Any],
+        record: dict[str, Any],
+        pool: Budget,
+        context: str,
+        statement: str,
+    ) -> bool:
+        """The paired flat-sampling stream (v15 semantics); A/B/C live here."""
+        samples: list[dict[str, Any]] = []
+        first_success: int | None = None
+        prompt = PROMPT_PREFIX + context + statement
+        for index in range(self.k_direct):
+            if not self._charge(pool, self.sample_cost, record, state, tag="sample"):
+                break
+            completion, tokens = self._sample(prompt)
+            state["tokens"] += tokens
+            state["samples"] += 1
+            verified = self.verifier.check(statement + completion).verified
+            samples.append({"verified": verified, "text": completion})
+            if verified:
+                first_success = index
+                break
+        record["direct"] = {
+            "n_samples": len(samples),
+            "first_success": first_success,
+        }
+        solved = first_success is not None
+        if solved:
+            # D subsumes B/C by construction: the theorem is proved.
+            record["outcomes"]["A"] = first_success == 0
+            record["outcomes"]["B"] = True
+            record["outcomes"]["C"] = True
+            record["outcomes"]["D"] = True
+            if self.library is not None:
+                # Consolidate the accepted root proof for later tasks
+                # (Sections 14-16): reuse is re-verified on every lookup.
+                self.library.add(
+                    context,
+                    statement,
+                    statement + samples[first_success]["text"],
+                    source_task=record["task_id"],
+                )
+        return solved
+
+    def _solve_node(
+        self,
+        dag: ProofDAG,
+        node: ProofNode,
+        context: str,
+        record: dict[str, Any],
+        state: dict[str, Any],
+        pool: Budget,
+    ) -> None:
+        """Prove one node whose dependencies are satisfied.
+
+        The root is special: its flat attempts already failed in the direct
+        phase, so structure comes first (Sections 21/32). Every deeper node
+        tries direct sampling first and only earns a decomposition attempt by
+        failing (Section 33 dynamic replanning) — planning calls are never
+        spent on goals that were never hard.
+        """
+        if node.depth == 0:
+            children = self._try_decompose(dag, node, record, state, pool)
+            if children is None:
+                return  # no usable structure; nothing left to buy
+            for child in children:
+                self._solve_node(dag, child, context, record, state, pool)
+            # Compose upward only when at least one premise exists; with all
+            # children failed the assembly would just repurchase the flat
+            # phase's failure at full sample price (Section 17).
+            if dag.dep_proofs(node):
+                self._prove_directly(dag, node, context, record, state, pool)
+            else:
+                node.status = NodeStatus.FAILED
+            return
+
+        self._prove_directly(dag, node, context, record, state, pool)
+        if node.status is not NodeStatus.FAILED or node.depth >= self.max_depth:
+            return
+        # Replan once per level: the failed goal becomes a parent of smaller
+        # goals; if they resolve, the node reopens for an assembly pass.
+        children = self._try_decompose(dag, node, record, state, pool)
+        if children is None:
+            return
+        for child in children:
+            self._solve_node(dag, child, context, record, state, pool)
+        if dag.dep_proofs(node):
+            node.status = NodeStatus.OPEN
+            self._prove_directly(dag, node, context, record, state, pool)
+
+    def _try_decompose(
+        self,
+        dag: ProofDAG,
+        node: ProofNode,
+        record: dict[str, Any],
+        state: dict[str, Any],
+        pool: Budget,
+    ) -> list[ProofNode] | None:
+        """Spend one planning call to give ``node`` auxiliary children."""
+        sm: ProofStateMachine = state["sm"]
+        node_id = node.id
+        if node.depth >= self.max_depth:
+            return None
+        # The whole layer must be affordable before any of it starts
+        # (Section 17: never begin structure the budget cannot finish).
+        reserve = self.plan_cost + self.node_samples * self.sample_cost
+        if not self._afford(pool, reserve, record, state, tag="decompose"):
+            sm.guard("decompose", node_id)
+            return None
+        self._charge(pool, self.plan_cost, record, state, tag="plan")
+        lemmas = self.proposer.propose(node.statement)
+        state["tokens"] += self.proposer.last_tokens
+        state["plan_calls"] += 1
+        if not lemmas:
+            return None
+        # Section 26 merge / Section 9.2 similarity edges: a proposed lemma
+        # restating an existing node's proposition links to that node instead
+        # of being sampled again. Self-, ancestor-, and descendant-links are
+        # dropped: they would be trivial or cyclic dependencies.
+        sig_index = state["sig_index"]
+        children: list[ProofNode] = []
+        deps: list[str] = []
+        for lemma in lemmas:
+            key = signature_key(lemma)
+            existing = sig_index.get(key) if key else None
+            if existing is not None:
+                if (
+                    existing == node.id
+                    or existing.startswith(node.id + ".")
+                    or node.id.startswith(existing + ".")
+                ):
+                    continue  # would be a cycle, not a premise
+                deps.append(existing)
+                state["merges"] += 1
+                continue
+            child = ProofNode(
+                id=f"{node.id}.c{len(children) + 1}",
+                statement=lemma,
+                depth=node.depth + 1,
+            )
+            dag.add(child)
+            if key is not None:
+                sig_index[key] = child.id
+            children.append(child)
+            deps.append(child.id)
+        node.deps = deps
+        sm.begin_decomposition(
+            node_id=node_id,
+            depth=node.depth,
+            width=len(children),
+            merged=state["merges"],
+        )
+        return children
+
+    def _prove_directly(
+        self,
+        dag: ProofDAG,
+        node: ProofNode,
+        context: str,
+        record: dict[str, Any],
+        state: dict[str, Any],
+        pool: Budget,
+    ) -> None:
+        """Sample tactic bodies until the kernel accepts node against its deps."""
+        sm: ProofStateMachine = state["sm"]
+        # A proposal may arrive already carrying a tactic body. Try it
+        # verbatim first — a kernel check costs no prover budget — and if it
+        # fails, keep only the signature so sampled tactics have somewhere
+        # to land.
+        if body_after_by(node.statement):
+            blocks = [*self._select_extras(dag, node), *dag.dep_proofs(node)]
+            code = join_declarations([*blocks, node.statement])
+            if self.verifier.check(code).verified:
+                node.status = NodeStatus.PROVED
+                node.proof_text = code
+                self._consolidate(context, node, record)
+                return
+            marker = ":= by"
+            node.statement = node.statement[
+                : node.statement.rfind(marker) + len(marker)
+            ]
+        deps = dag.dep_proofs(node)
+        extras = self._select_extras(dag, node)
+        if deps or extras:
+            sm.begin_compose(node_id=node.id, premises=len(deps) + len(extras))
+        # The completer must see the proved lemmas it may reference: they are
+        # shown as preceding declarations, exactly as they will be checked.
+        prefix = join_declarations([*extras, *deps, node.statement])
+        prompt = PROMPT_PREFIX + context + prefix
+        for _ in range(self.node_samples):
+            if not self._charge(
+                pool, self.sample_cost, record, state, tag="node_sample"
+            ):
+                node.status = NodeStatus.PRUNED
+                return
+            completion, tokens = self._sample(prompt)
+            state["tokens"] += tokens
+            node.samples_spent += 1
+            state["samples"] += 1
+            check_code = join_declarations(
+                [*extras, *deps, node.statement + completion]
+            )
+            check = self.verifier.check(check_code)
+            if check.verified:
+                node.status = NodeStatus.PROVED
+                node.proof_text = check_code
+                self._consolidate(context, node, record)
+                return
+        node.status = NodeStatus.FAILED
+
+    def _consolidate(
+        self, context: str, node: ProofNode, record: dict[str, Any]
+    ) -> None:
+        if self.library is not None:
+            self.library.add(
+                context,
+                node.statement,
+                node.proof_text,
+                source_task=record["task_id"],
+            )
+
+    # -- internals -----------------------------------------------------------
+
+    def _select_extras(self, dag: ProofDAG, node: ProofNode) -> list[str]:
+        """Offer proved lemmas as extra premises to an unrelated goal (S9.2).
+
+        Selection is by proposition-signature similarity, reusing the harness
+        lexical similarity machinery. Only kernel-PROVED blocks are ever
+        offered, so soundness is unaffected; the cost is kernel time, which
+        is why the threshold defaults to off.
+        """
+        if self.premise_similarity <= 0.0:
+            return []
+        target = signature_key(node.statement)
+        if target is None:
+            return []
+        scored: list[tuple[float, str, str]] = []
+        for other in dag.nodes.values():
+            if (
+                other.id == node.id
+                or other.status is not NodeStatus.PROVED
+                or other.id in node.deps
+                or node.id.startswith(other.id + ".")
+                or other.id.startswith(node.id + ".")
+            ):
+                continue
+            sig = signature_key(other.statement)
+            if sig is None:
+                continue
+            score = similarity(sig, target)
+            if score >= self.premise_similarity:
+                scored.append((score, other.id, other.proof_text))
+        scored.sort(reverse=True)
+        return [text for _score, _id, text in scored[: self.max_extra_premises]]
+
+    def _sample(self, prompt: str) -> tuple[str, int]:
+        """One raw completion plus its token cost, post-processed officially."""
+        result = self.engine.infer(prompt)
+        return clean_completion(result.text), result.stats.total_tokens
+
+    def _afford(
+        self,
+        pool: Budget,
+        amount: float,
+        record: dict[str, Any],
+        state: dict[str, Any],
+        tag: str,
+    ) -> bool:
+        if pool.remaining + 1e-9 < amount:
+            state["guards"].append(tag)
+            return False
+        return True
+
+    def _charge(
+        self,
+        pool: Budget,
+        amount: float,
+        record: dict[str, Any],
+        state: dict[str, Any],
+        tag: str,
+    ) -> bool:
+        """Atomically charge ``amount``; refuse (and log) what can't be paid."""
+        if not self._afford(pool, amount, record, state, tag):
+            record["guards"] = list(state["guards"])
+            return False
+        pool.spend(amount)
+        record["budget_spent"] = round(self.total_budget - pool.remaining, 3)
+        return True
+
+    def _finalize(
+        self,
+        record: dict[str, Any],
+        state: dict[str, Any],
+        pool: Budget,
+        *,
+        unresolved: float,
+        size: int,
+    ) -> dict[str, Any]:
+        sm: ProofStateMachine = state["sm"]
+        terms = {
+            "cost": round(self.total_budget - pool.remaining, 3),
+            "uncertainty": round(unresolved, 4),
+            "communication": state["plan_calls"],
+            "structure": size,
+        }
+        record.update(
+            {
+                "samples": state["samples"],
+                "tokens": state["tokens"],
+                "plan_calls": state["plan_calls"],
+                "merges": state["merges"],
+                "library_hits": state["library_hits"],
+                "guards": list(state["guards"]),
+                "budget_spent": terms["cost"],
+                "budget_left": round(pool.remaining, 3),
+                # Section 19: E = C + U + R + S with unit weights; the four
+                # terms are exposed so E is recomputable under any weights.
+                "energy_terms": terms,
+                "energy": round(
+                    energy(
+                        terms["cost"],
+                        terms["uncertainty"],
+                        terms["communication"],
+                        terms["structure"],
+                    ),
+                    4,
+                ),
+                "states": sm.report(),
+            }
+        )
+        return record
