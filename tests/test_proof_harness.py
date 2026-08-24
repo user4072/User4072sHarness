@@ -20,7 +20,9 @@ L1 = "theorem aux_1 : forall n : Nat, n + 0 = n := by\n  exact Nat.add_zero"
 L2 = "lemma helper_two : 1 = 1 := by rfl"
 PLAN_REPLY = '{"lemmas": %s}' % json.dumps([L1, L2])
 
-PLANNER_MARKER = "theorem-proving planner"
+# Identifies the Lean-native planning prompt (its instruction line); sampler
+# prompts never contain it.
+PLANNER_MARKER = "-- Plan: first prove"
 
 
 class RouterEngine:

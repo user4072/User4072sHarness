@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 
-from ach.proving.decomposer import LemmaProposer, parse_lemma_reply
+from ach.proving.decomposer import LemmaProposer, parse_lemma_plan, parse_lemma_reply
 
 ROOT = "theorem main_thm : P := by"
 L1 = "theorem aux_1 : forall n : Nat, n + 0 = n := by\n  exact Nat.add_zero"
@@ -82,3 +82,96 @@ def test_proposer_builds_prompt_and_counts_tokens():
 
 def test_proposer_validation():
     assert LemmaProposer(_scripted_engine(""), max_width=4).propose(ROOT) == []
+
+
+# -- Lean-native planner protocol -------------------------------------------
+#
+# The prover is a raw completion model: the planning prompt ends with the head
+# of the first auxiliary lemma, and the reply continues the Lean file.
+
+HEAD = "theorem main_thm_aux1 :"
+
+LEAN_REPLY = (
+    " True := by\n"
+    "  trivial\n"
+    "\n"
+    "theorem main_thm_aux2 : 1 + 1 = 2 := by\n"
+    "  norm_num\n"
+)
+
+
+def test_parse_plan_extracts_continuation_declarations():
+    out = parse_lemma_plan(HEAD + LEAN_REPLY, base_name="main_thm", max_width=4)
+    assert len(out) == 2
+    assert out[0].startswith("theorem main_thm_aux1 ")
+    assert "True" in out[0]
+    assert out[1].startswith("theorem main_thm_aux2 ")
+    assert "1 + 1 = 2" in out[1]
+
+
+def test_parse_plan_drops_incomplete_and_sorry():
+    text = (
+        "theorem a_aux1 : P := by sorry\n"
+        "theorem a_aux2 : True := by trivial\n"
+        "theorem a_aux3 : Q := by"
+    )
+    out = parse_lemma_plan(text, base_name="a", max_width=4)
+    assert len(out) == 1
+    assert out[0].split()[1] == "a_aux1"  # survivor renamed into sequence
+    assert "True" in out[0]
+
+
+def test_parse_plan_dedupes_by_proposition():
+    text = (
+        "theorem x_aux1 : 1 = 1 := by rfl\n"
+        "theorem x_other : 1 = 1 := by rfl\n"
+    )
+    out = parse_lemma_plan(text, base_name="x", max_width=4)
+    assert len(out) == 1
+
+
+def test_parse_plan_caps_width():
+    text = (
+        "theorem x_aux1 : True := by trivial\n"
+        "theorem x_aux2 : 1 = 1 := by rfl\n"
+        "theorem x_aux3 : 2 = 2 := by rfl\n"
+    )
+    out = parse_lemma_plan(text, base_name="x", max_width=2)
+    assert len(out) == 2
+
+
+def test_parse_plan_trims_prose_after_proof():
+    text = (
+        "theorem x_aux1 : True := by trivial\n"
+        "Now the second helper fact:\n"
+        "theorem x_aux2 : 1 = 1 := by rfl\n"
+    )
+    out = parse_lemma_plan(text, base_name="x", max_width=4)
+    assert len(out) == 2
+    assert "Now the second" not in out[0]
+
+
+def test_parse_plan_rejects_garbage():
+    assert parse_lemma_plan("", base_name="m", max_width=4) == []
+    assert parse_lemma_plan("no lean here", base_name="m", max_width=4) == []
+    assert (
+        parse_lemma_plan("theorem only_head : P := by", base_name="m", max_width=4)
+        == []
+    )
+
+
+def test_proposer_prefills_first_lemma_head():
+    engine = _scripted_engine(LEAN_REPLY)
+    proposer = LemmaProposer(engine, max_width=4)
+    lemmas = proposer.propose(ROOT)
+    assert len(lemmas) == 2
+    assert engine.last_prompt.rstrip().endswith(HEAD)
+    assert "theorem main_thm : P := by" in engine.last_prompt
+    assert proposer.last_tokens == 7
+
+
+def test_proposer_json_reply_still_understood():
+    # A model that answers with JSON despite the Lean framing is not punished.
+    engine = _scripted_engine(REPLY)
+    proposer = LemmaProposer(engine, max_width=4)
+    assert len(proposer.propose(ROOT)) == 2

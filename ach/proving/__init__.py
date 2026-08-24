@@ -9,7 +9,7 @@ a ground-truth verifier: the kernel.
 """
 
 from ach.proving.dag import NodeStatus, ProofDAG, ProofNode
-from ach.proving.decomposer import LemmaProposer, parse_lemma_reply
+from ach.proving.decomposer import LemmaProposer, parse_lemma_plan, parse_lemma_reply
 from ach.proving.harness import ProofHarness
 from ach.proving.library import LemmaLibrary
 from ach.proving.states import (
@@ -39,6 +39,7 @@ __all__ = [
     "declaration_name",
     "is_complete_declaration",
     "join_declarations",
+    "parse_lemma_plan",
     "parse_lemma_reply",
     "rename_declaration",
     "signature_key",
