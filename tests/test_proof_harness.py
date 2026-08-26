@@ -8,9 +8,9 @@ import pathlib
 
 import pytest
 
+from ach.core.types import StepStats
 from ach.inference.base import InferenceResult
 from ach.inference.lean_repl import LeanReplVerifier, VerifyResult
-from ach.core.types import StepStats
 from ach.proving.harness import PROMPT_PREFIX, ProofHarness
 from ach.proving.library import LemmaLibrary
 
@@ -286,14 +286,14 @@ def test_select_extras_similarity_offering():
     target = dag.add(ProofNode(id="root.b", statement="theorem pb : forall m : Nat, m + 0 = m := by"))
 
     # Off by default.
-    assert harness._select_extras(dag, target) == []
+    assert harness._select_extras(dag, target, CTX) == ([], 0)
     # Enabled: the proved block is offered as an extra premise.
     harness.premise_similarity = 0.3
-    extras = harness._select_extras(dag, target)
-    assert extras == ["PROOF_BLOCK"]
+    extras, lib_hits = harness._select_extras(dag, target, CTX)
+    assert extras == ["PROOF_BLOCK"] and lib_hits == 0
     # A node never offers premises to itself or its own ancestors.
     harness.premise_similarity = 1.0
-    assert harness._select_extras(dag, proved) == []
+    assert harness._select_extras(dag, proved, CTX) == ([], 0)
 
 
 def test_planner_garbage_costs_one_call_and_stops():

@@ -135,8 +135,8 @@ class SelfConsistencyEstimator:
 
     def estimate(
         self,
-        agent: "Agent",
-        first_decision: "Decision",
+        agent: Agent,
+        first_decision: Decision,
         budget: float | None = None,
         allocate=None,
     ) -> ConsistencyResult:

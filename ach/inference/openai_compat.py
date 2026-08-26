@@ -143,7 +143,7 @@ class OpenAICompatEngine(InferenceEngine):
                 raise RuntimeError(
                     f"OpenAI-compatible request failed for model {self.model!r}: "
                     f"invalid JSON response body"
-                )
+                ) from None
             # Some gateways answer HTTP 200 with an error object in the body
             # ("The server had an error while..."). Treat that like a 5xx:
             # retry it instead of scoring an error message as an answer.

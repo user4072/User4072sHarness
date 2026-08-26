@@ -6,7 +6,11 @@ import pytest
 
 from ach.core.agent import Agent
 from ach.core.types import Decision, DecisionKind, StepStats
-from ach.core.uncertainty import SelfConsistencyEstimator, trace_disagreement, vote_margin
+from ach.core.uncertainty import (
+    SelfConsistencyEstimator,
+    trace_disagreement,
+    vote_margin,
+)
 from ach.inference.base import InferenceEngine, InferenceResult
 
 

@@ -93,7 +93,7 @@ def main() -> None:
     default_quality, default_cost, default_eff = summarize(
         run_stream(AdaptivePolicy(uncertainty_threshold=0.5))
     )
-    print(f"\nDefault policy (threshold=0.50, critic):")
+    print("\nDefault policy (threshold=0.50, critic):")
     print(
         f"  quality={default_quality:.2f} cost={default_cost:.2f} "
         f"efficiency={default_eff:.3f}"

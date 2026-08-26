@@ -11,10 +11,21 @@ requires-python = ">=3.11"
 dependencies = []
 
 [project.optional-dependencies]
-dev = []
+dev = ["pytest>=8", "ruff>=0.5"]
+
+[project.scripts]
+ach = "ach.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["ach*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 88
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+ignore = ["E501", "UP031", "UP042", "B905"]

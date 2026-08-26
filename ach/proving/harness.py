@@ -70,6 +70,7 @@ class ProofHarness:
         proposer: LemmaProposer | None = None,
         premise_similarity: float = 0.0,
         max_extra_premises: int = 2,
+        library_similarity: float = 0.0,
     ):
         if k_direct < 1:
             raise ValueError("k_direct must be at least 1")
@@ -99,6 +100,11 @@ class ProofHarness:
         # check, so the kernel-time cost must be worth it.
         self.premise_similarity = premise_similarity
         self.max_extra_premises = max_extra_premises
+        # Cross-theorem reuse (Sections 14-16 via Section 9.2): stored lemma
+        # library entries may be offered as extra premises to later goals.
+        # 0.0 disables. Every candidate is kernel-checked, so a wrong hit
+        # costs time, never soundness.
+        self.library_similarity = library_similarity
 
     # -- public API -------------------------------------------------------
 
@@ -111,8 +117,16 @@ class ProofHarness:
         theorem_name: str = "",
         domain: str = "",
         source: str = "",
+        replay_direct: list[bool] | None = None,
+        replay_proof_text: str | None = None,
     ) -> dict[str, Any]:
-        """Prove one theorem; returns a record for checkpointing/summaries."""
+        """Prove one theorem; returns a record for checkpointing/summaries.
+
+        ``replay_direct`` re-plays a previous run's direct-phase outcomes
+        without touching the engine (the paired-stream device that lets two
+        policies share one generation budget); ``replay_proof_text`` is the
+        kernel-accepted completion to consolidate when the replay succeeds.
+        """
         pool = Budget(total=self.total_budget)
         sm = ProofStateMachine()
         # Proposition signature -> node id, so a re-proposed lemma links to
@@ -159,7 +173,10 @@ class ProofHarness:
             sm.resolve("skill_reused", key=state.get("skill_key", ""))
             return self._finalize(record, state, pool, unresolved=0.0, size=1)
 
-        if self._direct_phase(state, record, pool, context, statement):
+        if self._direct_phase(
+            state, record, pool, context, statement,
+            replay=replay_direct, replay_text=replay_proof_text,
+        ):
             record["structure"] = "sampling"
             sm.resolve("kernel_verified", flat_samples=record["direct"]["n_samples"])
             return self._finalize(record, state, pool, unresolved=0.0, size=1)
@@ -226,18 +243,31 @@ class ProofHarness:
         pool: Budget,
         context: str,
         statement: str,
+        *,
+        replay: list[bool] | None = None,
+        replay_text: str | None = None,
     ) -> bool:
-        """The paired flat-sampling stream (v15 semantics); A/B/C live here."""
+        """The paired flat-sampling stream (v15 semantics); A/B/C live here.
+
+        With ``replay`` the stream's outcomes come from an earlier run and no
+        engine call is made — the sample budget is still charged, so cost
+        accounting stays exact.
+        """
         samples: list[dict[str, Any]] = []
         first_success: int | None = None
         prompt = PROMPT_PREFIX + context + statement
         for index in range(self.k_direct):
             if not self._charge(pool, self.sample_cost, record, state, tag="sample"):
                 break
-            completion, tokens = self._sample(prompt)
-            state["tokens"] += tokens
+            if replay is not None:
+                verified = bool(index < len(replay) and replay[index])
+                completion = replay_text if verified else ""
+                tokens = 0
+            else:
+                completion, tokens = self._sample(prompt)
+                state["tokens"] += tokens
+                verified = self.verifier.check(statement + completion).verified
             state["samples"] += 1
-            verified = self.verifier.check(statement + completion).verified
             samples.append({"verified": verified, "text": completion})
             if verified:
                 first_success = index
@@ -253,6 +283,9 @@ class ProofHarness:
             record["outcomes"]["B"] = True
             record["outcomes"]["C"] = True
             record["outcomes"]["D"] = True
+            # The accepted completion, so later phases can replay this
+            # stream without regenerating it.
+            record["accepted_completion"] = samples[first_success]["text"]
             if self.library is not None:
                 # Consolidate the accepted root proof for later tasks
                 # (Sections 14-16): reuse is re-verified on every lookup.
@@ -390,7 +423,8 @@ class ProofHarness:
         # fails, keep only the signature so sampled tactics have somewhere
         # to land.
         if body_after_by(node.statement):
-            blocks = [*self._select_extras(dag, node), *dag.dep_proofs(node)]
+            blocks, _hits = self._select_extras(dag, node, context)
+            blocks = [*blocks, *dag.dep_proofs(node)]
             code = join_declarations([*blocks, node.statement])
             if self.verifier.check(code).verified:
                 node.status = NodeStatus.PROVED
@@ -402,7 +436,9 @@ class ProofHarness:
                 : node.statement.rfind(marker) + len(marker)
             ]
         deps = dag.dep_proofs(node)
-        extras = self._select_extras(dag, node)
+        extras, lib_hits = self._select_extras(dag, node, context)
+        if lib_hits:
+            state["library_hits"] += lib_hits
         if deps or extras:
             sm.begin_compose(node_id=node.id, premises=len(deps) + len(extras))
         # The completer must see the proved lemmas it may reference: they are
@@ -443,37 +479,54 @@ class ProofHarness:
 
     # -- internals -----------------------------------------------------------
 
-    def _select_extras(self, dag: ProofDAG, node: ProofNode) -> list[str]:
-        """Offer proved lemmas as extra premises to an unrelated goal (S9.2).
+    def _select_extras(
+        self, dag: ProofDAG, node: ProofNode, context: str
+    ) -> tuple[list[str], int]:
+        """Extra premises for ``node``: similar proved nodes + library hits.
 
-        Selection is by proposition-signature similarity, reusing the harness
-        lexical similarity machinery. Only kernel-PROVED blocks are ever
-        offered, so soundness is unaffected; the cost is kernel time, which
-        is why the threshold defaults to off.
+        Two Section 9.2 similarity channels feed this: within-DAG proved
+        siblings (``premise_similarity``) and cross-theorem entries retrieved
+        from the persistent lemma library (``library_similarity``, Sections
+        14-16). Only kernel-PROVED blocks are ever offered, so soundness is
+        unaffected; the cost is kernel time, which is why both thresholds
+        default to off. Returns the blocks plus how many came from the
+        library (counted as reuse hits).
         """
-        if self.premise_similarity <= 0.0:
-            return []
+        extras: list[str] = []
+        lib_hits = 0
         target = signature_key(node.statement)
-        if target is None:
-            return []
-        scored: list[tuple[float, str, str]] = []
-        for other in dag.nodes.values():
-            if (
-                other.id == node.id
-                or other.status is not NodeStatus.PROVED
-                or other.id in node.deps
-                or node.id.startswith(other.id + ".")
-                or other.id.startswith(node.id + ".")
+        if self.premise_similarity > 0.0 and target is not None:
+            scored: list[tuple[float, str, str]] = []
+            for other in dag.nodes.values():
+                if (
+                    other.id == node.id
+                    or other.status is not NodeStatus.PROVED
+                    or other.id in node.deps
+                    or node.id.startswith(other.id + ".")
+                    or other.id.startswith(node.id + ".")
+                ):
+                    continue
+                sig = signature_key(other.statement)
+                if sig is None:
+                    continue
+                score = similarity(sig, target)
+                if score >= self.premise_similarity:
+                    scored.append((score, other.id, other.proof_text))
+            scored.sort(reverse=True)
+            extras = [text for _score, _id, text in scored[: self.max_extra_premises]]
+        if (
+            self.library is not None
+            and self.library_similarity > 0.0
+            and len(extras) < self.max_extra_premises
+        ):
+            for entry in self.library.candidates(
+                context=context,
+                statement=node.statement,
+                limit=self.max_extra_premises - len(extras),
             ):
-                continue
-            sig = signature_key(other.statement)
-            if sig is None:
-                continue
-            score = similarity(sig, target)
-            if score >= self.premise_similarity:
-                scored.append((score, other.id, other.proof_text))
-        scored.sort(reverse=True)
-        return [text for _score, _id, text in scored[: self.max_extra_premises]]
+                extras.append(entry["proof_text"])
+                lib_hits += 1
+        return extras, lib_hits
 
     def _sample(self, prompt: str) -> tuple[str, int]:
         """One raw completion plus its token cost, post-processed officially."""

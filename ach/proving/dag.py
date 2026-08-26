@@ -58,7 +58,7 @@ class ProofNode:
         }
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "ProofNode":
+    def from_dict(cls, data: dict[str, Any]) -> ProofNode:
         return cls(
             id=data["id"],
             statement=data["statement"],
@@ -132,7 +132,7 @@ class ProofDAG:
         return {"nodes": [node.to_dict() for node in self.nodes.values()]}
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "ProofDAG":
+    def from_dict(cls, data: dict[str, Any]) -> ProofDAG:
         dag = cls()
         for node_data in data.get("nodes", []):
             dag.add(ProofNode.from_dict(node_data))

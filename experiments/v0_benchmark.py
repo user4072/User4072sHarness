@@ -49,7 +49,6 @@ from ach.inference.llm import OllamaEngine
 from ach.inference.mock import MockEngine
 from ach.inference.openai_compat import OpenAICompatEngine
 
-
 # Verifiable tasks: (goal, expected answer substring).
 TASKS: list[tuple[str, str]] = [
     ("What is 17 * 23? Reply with just the number.", "391"),

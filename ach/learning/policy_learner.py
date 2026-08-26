@@ -11,8 +11,9 @@ threshold adjustment (metacognition).
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any
 
 from ach.core.runtime import AdaptivePolicy
 
@@ -39,7 +40,7 @@ class LearnedPolicy:
         }
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "LearnedPolicy":
+    def from_dict(cls, data: dict[str, Any]) -> LearnedPolicy:
         return cls(
             threshold=float(data["threshold"]),
             mechanism=str(data["mechanism"]),
@@ -64,7 +65,7 @@ def save_policy(policy: LearnedPolicy, path: str) -> None:
 
 def load_policy(path: str) -> LearnedPolicy:
     """Load a previously persisted policy."""
-    with open(path, "r", encoding="utf-8") as handle:
+    with open(path, encoding="utf-8") as handle:
         return LearnedPolicy.from_dict(json.load(handle))
 
 

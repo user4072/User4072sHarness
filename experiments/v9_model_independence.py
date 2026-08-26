@@ -83,7 +83,6 @@ def main() -> None:
             subset = [r for r in rows if r.name == name]
             quality = sum(r.quality for r in subset)
             cost = sum(r.cost for r in subset)
-            tokens = sum(r.tokens for r in subset)
             critics = sum(r.critics_spawned for r in subset)
             resamples = sum(r.resamples for r in subset)
             latency = sum(r.latency_ms for r in subset)

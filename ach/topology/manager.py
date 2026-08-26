@@ -20,7 +20,8 @@ from __future__ import annotations
 
 import random
 from collections import Counter
-from typing import TYPE_CHECKING, Any, Callable
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Any
 
 from ach.core.uncertainty import normalize_answer
 from ach.topology.graph import AgentGraph
@@ -38,7 +39,7 @@ ShortcutSource = Callable[
 
 
 def random_shortcut(
-    ids: list[str], agents: dict[str, "Agent"], rng: random.Random
+    ids: list[str], agents: dict[str, Agent], rng: random.Random
 ) -> tuple[str, str] | None:
     """Uniform random pair (Section 10's epsilon-exploration baseline)."""
     first, second = rng.sample(ids, 2)
@@ -55,7 +56,7 @@ def _pick(scores: dict[str, float], rng: random.Random) -> str | None:
 
 
 def uncertainty_shortcut(
-    ids: list[str], agents: dict[str, "Agent"], rng: random.Random
+    ids: list[str], agents: dict[str, Agent], rng: random.Random
 ) -> tuple[str, str] | None:
     """Connect the most uncertain agent to a random peer.
 
@@ -78,7 +79,7 @@ def uncertainty_shortcut(
 
 
 def novelty_shortcut(
-    ids: list[str], agents: dict[str, "Agent"], rng: random.Random
+    ids: list[str], agents: dict[str, Agent], rng: random.Random
 ) -> tuple[str, str] | None:
     """Connect the agent with the rarest latest answer to a random peer.
 
@@ -154,14 +155,14 @@ class TopologyManager:
         self._descriptions: dict[str, str] = {}
 
     @staticmethod
-    def agent_description(agent: "Agent") -> str:
+    def agent_description(agent: Agent) -> str:
         """The text used to compare agents: goal plus latest decision."""
         parts = [agent.goal]
         if agent.history:
             parts.append(agent.history[-1].content)
         return " ".join(parts)
 
-    def rewire(self, agents: dict[str, "Agent"]) -> list[tuple[str, str, str]]:
+    def rewire(self, agents: dict[str, Agent]) -> list[tuple[str, str, str]]:
         """Update similarity edges and maybe add one shortcut.
 
         Returns a list of ``(event, a, b)`` changes: ``similarity`` (edge

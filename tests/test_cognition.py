@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import pytest
-
 from ach.core.cognition import (
     TIERS,
     cognition_from_outcome,

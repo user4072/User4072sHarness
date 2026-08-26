@@ -10,7 +10,6 @@ from ach.core.lifecycle import LifecyclePolicy, reap
 from ach.core.runtime import Runtime
 from ach.core.task import make_task
 from ach.core.types import AgentStatus, Decision, DecisionKind, StepStats
-from ach.core.uncertainty import normalize_answer
 from ach.inference.base import InferenceEngine, InferenceResult
 from ach.topology.graph import AgentGraph
 

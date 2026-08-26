@@ -45,6 +45,45 @@ class LemmaLibrary:
     def lookup(self, context: str, statement: str) -> dict[str, Any] | None:
         return self.entries.get(self.key_for(context, statement) or "")
 
+    def candidates(
+        self,
+        context: str,
+        statement: str,
+        *,
+        limit: int = 2,
+        threshold: float = 0.0,
+    ) -> list[dict[str, Any]]:
+        """Entries lexically similar to ``statement`` in the same import context.
+
+        Exact restatements are excluded (that is ``lookup``'s job): this is
+        the Section 9.2 similarity channel for the proving domain — a proved
+        lemma from an earlier theorem offered as a premise to a new goal. The
+        kernel re-validates every composed block, so a bad candidate costs
+        kernel time, never soundness.
+        """
+        from ach.proving.syntax import signature_key
+
+        target = signature_key(statement)
+        if target is None or not self.entries:
+            return []
+        ctx = " ".join(context.split())
+        from ach.topology.similarity import similarity
+
+        scored: list[tuple[float, str, dict[str, Any]]] = []
+        for entry in self.entries.values():
+            if entry["context"] != ctx or entry["key"] == self.key_for(
+                context, statement
+            ):
+                continue
+            entry_sig = signature_key(entry["statement"])
+            if entry_sig is None or entry_sig == target:
+                continue
+            score = similarity(entry_sig, target)
+            if score > threshold and score > 0.0:
+                scored.append((score, entry["key"], entry))
+        scored.sort(key=lambda item: (-item[0], item[1]))
+        return [entry for _score, _key, entry in scored[:limit]]
+
     def add(
         self,
         context: str,

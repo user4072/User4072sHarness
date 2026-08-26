@@ -21,8 +21,8 @@ store); ``apply_pressure`` implements the write side (the pressure valve).
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import Iterable
 
 from ach.memory.consolidation import forget_low_value
 from ach.memory.memory import MemoryStore

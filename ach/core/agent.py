@@ -229,7 +229,7 @@ class Agent:
     def request_resource(self, amount: float) -> None:
         self.state["requested_budget"] = amount
 
-    def spawn(self, specification) -> "Agent":
+    def spawn(self, specification) -> Agent:
         child_goal = specification.get("goal", self.goal)
         child = Agent(
             id=f"{self.id}.{specification.get('suffix', 'c')}",
@@ -240,7 +240,7 @@ class Agent:
         self.state.setdefault("children", []).append(child.id)
         return child
 
-    def merge(self, other: "Agent"):
+    def merge(self, other: Agent):
         self.state.setdefault("merged_from", []).append(other.id)
 
     def consolidate(self):

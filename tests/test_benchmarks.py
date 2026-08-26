@@ -16,6 +16,8 @@ from experiments.benchmarks import (
 )
 from experiments.benchmarks.bfcl import (
     format_question as bfcl_format_question,
+)
+from experiments.benchmarks.bfcl import (
     load_bfcl,
     score_tool_call,
 )

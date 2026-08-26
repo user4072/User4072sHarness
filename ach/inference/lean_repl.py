@@ -139,7 +139,7 @@ class LeanReplVerifier:
                 pass
             self._proc = None
 
-    def __enter__(self) -> "LeanReplVerifier":
+    def __enter__(self) -> LeanReplVerifier:
         self.start()
         return self
 

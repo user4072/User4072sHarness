@@ -6,8 +6,6 @@ reserves the interface; Phase 1 does not call it automatically.
 
 from __future__ import annotations
 
-from typing import Any
-
 from ach.core.types import Decision, Skill
 from ach.skills.skill import SkillLibrary
 

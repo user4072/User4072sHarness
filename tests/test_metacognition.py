@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import pytest
 
-from ach.core.agent import Agent
 from ach.core.metacognition import MetaMonitor
 from ach.core.runtime import AdaptivePolicy, Runtime
 from ach.core.task import make_task

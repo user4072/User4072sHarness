@@ -13,7 +13,6 @@ from typing import Any
 
 from ach.memory.memory import MemoryStore
 
-
 _TOKEN_RE = re.compile(r"[A-Za-z0-9_]+")
 
 

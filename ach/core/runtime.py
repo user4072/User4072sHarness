@@ -15,10 +15,10 @@ from ach.core.information_value import information_value
 from ach.core.lifecycle import LifecyclePolicy, reap
 from ach.core.types import AgentStatus, Decision, DecisionKind, Message, TaskState
 from ach.core.uncertainty import majority_vote, trace_disagreement, vote_margin
+from ach.inference.base import InferenceEngine
 from ach.memory.memory import MemoryStore
 from ach.scheduling.resource_manager import Budget
 from ach.scheduling.scheduler import Scheduler
-from ach.inference.base import InferenceEngine
 from ach.topology.coarse_graining import CoarseGrainer
 from ach.topology.graph import AgentGraph
 from ach.topology.manager import ShortcutSource, TopologyManager

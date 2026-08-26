@@ -41,7 +41,7 @@ class LifecyclePolicy:
     lifetime_budget: float | None = None
 
 
-def _latest_answer(agent: "Agent") -> str | None:
+def _latest_answer(agent: Agent) -> str | None:
     if not agent.history:
         return None
     last = agent.history[-1]
@@ -50,7 +50,7 @@ def _latest_answer(agent: "Agent") -> str | None:
     return normalize_answer(last.content)
 
 
-def _stall_run(agent: "Agent") -> int:
+def _stall_run(agent: Agent) -> int:
     """Number of consecutive trailing decisions that are not answers."""
     run = 0
     for decision in reversed(agent.history):
@@ -60,7 +60,7 @@ def _stall_run(agent: "Agent") -> int:
     return run
 
 
-def _spend(agent: "Agent") -> float:
+def _spend(agent: Agent) -> float:
     state = getattr(agent, "state", None)
     if isinstance(state, dict):
         spent = state.get("budget_spent")
@@ -69,7 +69,7 @@ def _spend(agent: "Agent") -> float:
     return 0.0
 
 
-def _cap(agent: "Agent", policy: LifecyclePolicy) -> float | None:
+def _cap(agent: Agent, policy: LifecyclePolicy) -> float | None:
     state = getattr(agent, "state", None)
     if isinstance(state, dict):
         own = state.get("lifetime_budget")
@@ -81,8 +81,8 @@ def _cap(agent: "Agent", policy: LifecyclePolicy) -> float | None:
 
 
 def reap(
-    agents: dict[str, "Agent"],
-    graph: "AgentGraph | None" = None,
+    agents: dict[str, Agent],
+    graph: AgentGraph | None = None,
     *,
     policy: LifecyclePolicy | None = None,
     task_complete: bool = False,

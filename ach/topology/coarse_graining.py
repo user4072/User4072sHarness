@@ -10,7 +10,7 @@ result in its state. This is the rung between "a population of agents" and
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from ach.core.agent import Agent
@@ -101,7 +101,7 @@ class CoarseGrainer:
         return len(agents) / len(cluster_list)
 
     def materialize(
-        self, cluster: Cluster, agents: dict[str, Agent], engine: "InferenceEngine"
+        self, cluster: Cluster, agents: dict[str, Agent], engine: InferenceEngine
     ) -> Agent:
         """Create the higher-level agent representing ``cluster``.
 

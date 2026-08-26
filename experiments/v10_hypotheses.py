@@ -48,8 +48,10 @@ from ach.topology.similarity import similarity
 from experiments.v0_benchmark import (
     TASKS,
     build_difficulty,
-    run_harness as run_v0_harness,
     score,
+)
+from experiments.v0_benchmark import (
+    run_harness as run_v0_harness,
 )
 from experiments.v1_multi_agent import build_engine as build_v1_engine
 from experiments.v1_multi_agent import run_harness as run_v1_harness

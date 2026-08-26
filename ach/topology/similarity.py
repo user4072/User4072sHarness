@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from ach.memory.retrieval import jaccard, _tokens  # noqa: F401  (re-export)
+from ach.memory.retrieval import _tokens, jaccard  # noqa: F401  (re-export)
 
 
 def similarity(a: Any, b: Any) -> float:

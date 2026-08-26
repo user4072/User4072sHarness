@@ -8,7 +8,7 @@ phases can weigh uncertainty, task importance, or historical success.
 
 from __future__ import annotations
 
-from typing import Callable
+from collections.abc import Callable
 
 from ach.core.types import AgentStatus
 

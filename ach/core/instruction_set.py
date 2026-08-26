@@ -65,7 +65,7 @@ class CognitiveInstructionSet:
     instructions (``CALL_TOOL``) raise ``NotImplementedError``.
     """
 
-    def __init__(self, runtime: "Runtime"):
+    def __init__(self, runtime: Runtime):
         self.runtime = runtime
         self._handlers: dict[str, Any] = {
             "SPAWN": self._spawn,
@@ -97,7 +97,7 @@ class CognitiveInstructionSet:
     def unsupported(self) -> list[str]:
         return [name for name in INSTRUCTIONS if not self._handlers.get(name)]
 
-    def execute(self, name: str, agent: "Agent | None" = None, **operands: Any) -> Any:
+    def execute(self, name: str, agent: Agent | None = None, **operands: Any) -> Any:
         name = name.upper()
         if name not in self._handlers:
             raise ValueError(
@@ -110,32 +110,32 @@ class CognitiveInstructionSet:
 
     # -- agent lifecycle ---------------------------------------------
 
-    def _spawn(self, agent: "Agent | None", spec: dict[str, Any]) -> "Agent":
+    def _spawn(self, agent: Agent | None, spec: dict[str, Any]) -> Agent:
         if agent is None:
             raise ValueError("SPAWN requires an agent")
         child = agent.spawn(spec)
         self.runtime.add_agent(child)
         return child
 
-    def _merge(self, agent: "Agent | None", other: "Agent") -> "Agent":
+    def _merge(self, agent: Agent | None, other: Agent) -> Agent:
         if agent is None:
             raise ValueError("MERGE requires an agent")
         agent.merge(other)
         return agent
 
-    def _sleep(self, agent: "Agent | None") -> "Agent":
+    def _sleep(self, agent: Agent | None) -> Agent:
         if agent is None:
             raise ValueError("SLEEP requires an agent")
         agent.status = AgentStatus.SLEEPING
         return agent
 
-    def _wake(self, agent: "Agent | None") -> "Agent":
+    def _wake(self, agent: Agent | None) -> Agent:
         if agent is None:
             raise ValueError("WAKE requires an agent")
         agent.status = AgentStatus.ACTIVE
         return agent
 
-    def _terminate(self, agent: "Agent | None") -> "Agent":
+    def _terminate(self, agent: Agent | None) -> Agent:
         if agent is None:
             raise ValueError("TERMINATE requires an agent")
         agent.terminate()
@@ -145,14 +145,14 @@ class CognitiveInstructionSet:
 
     def _query(
         self,
-        agent: "Agent | None",
+        agent: Agent | None,
         query: str,
         k: int = 5,
         kind: str | None = None,
     ) -> list[Any]:
         return LexicalRetriever(self.runtime.memory).top_k(query, k=k, kind=kind)
 
-    def _retrieve(self, agent: "Agent | None", query: str) -> list[str]:
+    def _retrieve(self, agent: Agent | None, query: str) -> list[str]:
         if agent is None:
             raise ValueError("RETRIEVE requires an agent")
         agent.retrieve(query)
@@ -160,7 +160,7 @@ class CognitiveInstructionSet:
 
     def _store(
         self,
-        agent: "Agent | None",
+        agent: Agent | None,
         content: Any,
         kind: str = "episodic",
         importance: float = 1.0,
@@ -168,12 +168,12 @@ class CognitiveInstructionSet:
     ) -> Any:
         return self.runtime.memory.add(content, kind=kind, importance=importance, tags=tags)
 
-    def _summarize(self, agent: "Agent | None") -> dict[str, int]:
+    def _summarize(self, agent: Agent | None) -> dict[str, int]:
         return summarize_kinds(self.runtime.memory)
 
     # -- structure ----------------------------------------------------
 
-    def _compress(self, agent: "Agent | None", max_levels: int = 1) -> list[list[Any]]:
+    def _compress(self, agent: Agent | None, max_levels: int = 1) -> list[list[Any]]:
         grainer = CoarseGrainer(self.runtime.graph)
         return grainer.hierarchy(self.runtime.agents, max_levels=max_levels)
 
@@ -181,7 +181,7 @@ class CognitiveInstructionSet:
 
     def _reflect(
         self,
-        agent: "Agent | None",
+        agent: Agent | None,
         outcome: dict[str, Any],
         quality: float | None = None,
         monitor: MetaMonitor | None = None,
@@ -192,14 +192,14 @@ class CognitiveInstructionSet:
 
     # -- communication ---------------------------------------------------
 
-    def _broadcast(self, agent: "Agent | None", claim: str) -> None:
+    def _broadcast(self, agent: Agent | None, claim: str) -> None:
         if agent is None:
             raise ValueError("BROADCAST requires an agent")
         self.runtime._broadcast(agent, claim)
 
     def _message(
         self,
-        agent: "Agent | None",
+        agent: Agent | None,
         to: str | None = None,
         claim: str = "",
         goal: str = "",
@@ -213,7 +213,7 @@ class CognitiveInstructionSet:
     # -- engine ----------------------------------------------------------
 
     def _call_model(
-        self, agent: "Agent | None", prompt: str, budget: float | None = None
+        self, agent: Agent | None, prompt: str, budget: float | None = None
     ) -> Any:
         result = self.runtime.engine.infer(prompt, budget=budget)
         # Section 17: every model call spends its cost from the shared pool.
@@ -222,12 +222,12 @@ class CognitiveInstructionSet:
 
     # -- skills ------------------------------------------------------------
 
-    def _create_skill(self, agent: "Agent | None", goal: str, answer: str) -> Any:
+    def _create_skill(self, agent: Agent | None, goal: str, answer: str) -> Any:
         if self.runtime.consolidator is None:
             raise ValueError("CREATE_SKILL requires a consolidator")
         return self.runtime.consolidator.record(goal, answer)
 
-    def _execute_skill(self, agent: "Agent | None", goal: str) -> Any:
+    def _execute_skill(self, agent: Agent | None, goal: str) -> Any:
         if self.runtime.consolidator is None:
             raise ValueError("EXECUTE_SKILL requires a consolidator")
         skill = self.runtime.consolidator.lookup(goal)

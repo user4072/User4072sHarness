@@ -60,8 +60,8 @@ def _scripted_engine(text: str):
         last_prompt = ""
 
         def infer(self, prompt, budget=None, response_format=None):
-            from ach.inference.base import InferenceResult
             from ach.core.types import StepStats
+            from ach.inference.base import InferenceResult
 
             Engine.last_prompt = prompt
             return InferenceResult(
