@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
+
+import pytest
 
 import ach.inference.dpsk as dpsk
 from ach.inference.dpsk import (
@@ -101,7 +104,11 @@ def test_stratified_sample_covers_every_family(tmp_path):
 
 def test_real_dataset_if_cached():
     """Runs only when the 244-row cache is present (dev machines)."""
-    tasks = load_minif2f(cache_path="data/minif2f_test.jsonl", download=False)
+    cache = Path("data/minif2f_test.jsonl")
+    if not cache.exists():
+        pytest.skip("miniF2F cache not downloaded yet (first real run "
+                    "fetches it)")
+    tasks = load_minif2f(cache_path=str(cache), download=False)
     assert len(tasks) == 244
     contexts = {t.context for t in tasks}
     assert contexts == {COMMON_PREAMBLE}

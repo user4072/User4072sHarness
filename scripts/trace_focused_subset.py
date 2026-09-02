@@ -70,9 +70,9 @@ FILES = [
     "scripts/run_v18_pilot_detached.ps1",
     # top level
     "pyproject.toml",
-    "pytest.ini",
     "LICENSE",
     "README.md",
+    "paper/proving_paper_draft.md",
 ]
 
 
