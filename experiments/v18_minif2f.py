@@ -97,7 +97,10 @@ def render_report(
         f"statement header reproduced: "
         f"{counters.get('header_found', 0)}; replies with extra "
         f"declarations: {counters.get('multi_decl', 0)}",
-        f"- planner chat calls: {counters.get('planner_calls', 0)}",
+        f"- planner passthrough calls on the chat engine: "
+        f"{counters.get('planner_calls', 0)} (0 after the dual-engine fix: "
+        "the planner runs on the raw-completion engine; harness-level "
+        "plan_calls above is the live count)",
         "",
     ]
     if summary.get("common_paths"):
@@ -242,6 +245,14 @@ def main() -> int:
         )
 
     counters: dict[str, int] = {}
+    counters_path = out_path.with_name(out_path.stem + ".counters.json")
+    if counters_path.exists():
+        # Resume the protocol telemetry too: the dpskcot counters are
+        # engine-internal, so a crashed run's numbers survive only through
+        # this sidecar (written after every theorem).
+        counters = json.loads(counters_path.read_text(encoding="utf-8"))
+        print(f"resuming telemetry: {len(counters)} counters from "
+              f"{counters_path}")
     started = time.time()
     try:
         by_context: dict[str, list[MiniF2FTask]] = {}
@@ -283,6 +294,9 @@ def main() -> int:
                 fresh = reset_counters(engine)
                 for key, value in fresh.items():
                     counters[key] = counters.get(key, 0) + value
+                counters_path.write_text(
+                    json.dumps(counters), encoding="utf-8"
+                )
                 save_checkpoint()
                 if library is not None:
                     library.save()
