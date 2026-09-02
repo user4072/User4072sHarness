@@ -36,6 +36,7 @@ paper/
 
 # Third-party reference repos kept locally for comparison (not in git)
 deepseek_harness/
+reference/
 
 # Lean4/REPL/Mathlib verification environment for FormalMATH (not in git)
 lean_env/
