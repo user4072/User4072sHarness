@@ -25,6 +25,14 @@ Two protocol notes that differ from the official pipeline and are
              (the paper's ``replace_statement_in_proof``), so replies
              that alter the statement are rejected; the official
              dpskcot handler compiles the model's whole block instead
+    planner the lemma-decomposition planner (our contribution, not
+             part of the official pipeline) asks the same frozen
+             model in raw-completion mode — the validated v16
+             "continue the Lean file" protocol. In chat mode the
+             model answers planning prompts with a long prose essay
+             and no parseable lemmas (measured: 4096-token essays,
+             zero complete declarations), so the raw prefill prompt
+             is the one that works for this GGUF.
     transport Ollama /api/chat at temperature 1.0 / top-p 0.95 —
              the same sampling, a local Q8_0 quantization of the model
 
@@ -43,6 +51,8 @@ from pathlib import Path
 
 from ach.inference.dpsk import DpskProverEngine, reset_counters
 from ach.inference.lean_repl import LeanReplVerifier, default_repl_paths
+from ach.inference.llm import OllamaEngine
+from ach.proving.decomposer import LemmaProposer
 from ach.proving.harness import ProofHarness
 from ach.proving.library import LemmaLibrary
 from experiments.benchmarks.minif2f import (
@@ -137,6 +147,11 @@ def main() -> int:
         "--num-ctx", type=int, default=8192,
         help="context window for prompt + plan + proof",
     )
+    parser.add_argument(
+        "--planner-predict", type=int, default=4096,
+        help="raw-completion token cap for the lemma planner (2048 cut "
+        "miniF2F tactic bodies mid-generation in probing)",
+    )
     parser.add_argument("--timeout", type=float, default=600.0)
     parser.add_argument("--check-timeout", type=float, default=300.0)
     parser.add_argument("--output", default=None)
@@ -192,6 +207,20 @@ def main() -> int:
     verifier = LeanReplVerifier(repl_dir, env_dir, check_timeout=args.check_timeout)
 
     def make_harness() -> ProofHarness:
+        # Two engines, one frozen model: official dpskcot chat for proof
+        # samples; raw-completion prefill for the planner (the v16-proven
+        # protocol — the chat model answers planning prompts with prose
+        # essays, never parseable lemmas).
+        planner_engine = OllamaEngine(
+            model=args.model,
+            base_url=args.base_url,
+            response_format=None,
+            num_predict=args.planner_predict,
+            timeout=args.timeout,
+            extra_payload={"template": "{{ .Prompt }}", "keep_alive": "60m"},
+            temperature=1.0,
+            top_p=0.95,
+        )
         return ProofHarness(
             engine,
             verifier,
@@ -201,6 +230,9 @@ def main() -> int:
             max_width=args.max_width,
             max_depth=args.max_depth,
             library=library,
+            proposer=LemmaProposer(
+                planner_engine, max_width=args.max_width
+            ),
         )
 
     def save_checkpoint() -> None:
