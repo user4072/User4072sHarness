@@ -32,7 +32,7 @@ data/
 results/
 
 # Downloaded third-party papers (kept locally, not in git)
-paper/
+paper/*.pdf
 
 # Third-party reference repos kept locally for comparison (not in git)
 deepseek_harness/
