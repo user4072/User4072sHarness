@@ -167,7 +167,16 @@ def parse_lemma_plan(text: str, *, base_name: str, max_width: int) -> list[str]:
 
 
 class LemmaProposer:
-    """Asks the shared engine for auxiliary lemmas; one call per proposal."""
+    """Asks the shared engine for auxiliary lemmas; one call per proposal.
+
+    A proposal is ``tries`` model draws at the engine's own sampling: a
+    single draw of a completion model can degenerate into sorry-regurgitation
+    (measured on the Goedel-Prover-V2 GGUF: whole replies of pretraining-prior
+    ``theorem lean_workbook_plus_* ... := by sorry`` statements), so the
+    proposer re-draws until one parse succeeds or the tries run out. Every
+    draw is charged — ``last_tokens`` sums all draws, ``last_draws`` counts
+    them — so callers can account the retry cost exactly.
+    """
 
     def __init__(
         self,
@@ -176,23 +185,30 @@ class LemmaProposer:
         max_width: int = 4,
         min_width: int = 2,
         budget: float | None = None,
+        tries: int = 1,
     ):
         if max_width < 2:
             raise ValueError("max_width must be at least 2")
         if not 1 <= min_width <= max_width:
             raise ValueError("min_width must be in [1, max_width]")
+        if tries < 1:
+            raise ValueError("tries must be at least 1")
         self.engine = engine
         self.max_width = max_width
         self.min_width = min_width
         self.budget = budget
+        self.tries = tries
         self.last_tokens = 0
+        self.last_draws = 0
 
     def propose(self, root_statement: str, theorem_name: str = "") -> list[str]:
         """Return validated, renamed auxiliary declarations (possibly none).
 
         The prompt is a Lean file ending with the head of the first auxiliary
         lemma, so the frozen prover answers by continuing the file. A JSON
-        reply is still understood if the model produces one anyway.
+        reply is still understood if the model produces one anyway. Up to
+        ``tries`` draws are made, stopping at the first that parses to at
+        least one lemma; ``last_tokens``/``last_draws`` account every draw.
         """
         base = sanitize_name(
             theorem_name or declaration_name(root_statement) or "thm"
@@ -207,13 +223,21 @@ class LemmaProposer:
         )
         prompt = prompt.replace("{max_width}", str(self.max_width))
         prompt = prompt.replace("{first_head}", first_head)
-        result = self.engine.infer(prompt, budget=self.budget)
-        self.last_tokens = result.stats.total_tokens
-        lemmas = parse_lemma_reply(
-            result.text, base_name=base, max_width=self.max_width
-        )
-        if not lemmas:
-            lemmas = parse_lemma_plan(
-                first_head + result.text, base_name=base, max_width=self.max_width
+        self.last_tokens = 0
+        self.last_draws = 0
+        lemmas: list[str] = []
+        for _ in range(self.tries):
+            result = self.engine.infer(prompt, budget=self.budget)
+            self.last_tokens += result.stats.total_tokens
+            self.last_draws += 1
+            lemmas = parse_lemma_reply(
+                result.text, base_name=base, max_width=self.max_width
             )
+            if not lemmas:
+                lemmas = parse_lemma_plan(
+                    first_head + result.text, base_name=base,
+                    max_width=self.max_width,
+                )
+            if lemmas:
+                break
         return lemmas

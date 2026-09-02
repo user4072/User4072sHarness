@@ -71,6 +71,31 @@ def _scripted_engine(text: str):
     return Engine()
 
 
+def _degenerate_engine(texts: list[str]):
+    """Yields each reply once, then repeats the last one forever.
+
+    Each draw reports a different token count so tests can assert that
+    retried draws are all charged, not just the successful one.
+    """
+
+    class Engine:
+        last_prompt = ""
+        calls = 0
+
+        def infer(self, prompt, budget=None, response_format=None):
+            from ach.core.types import StepStats
+            from ach.inference.base import InferenceResult
+
+            Engine.last_prompt = prompt
+            Engine.calls += 1
+            text = texts[min(Engine.calls - 1, len(texts) - 1)]
+            return InferenceResult(
+                text=text, stats=StepStats(total_tokens=100 * Engine.calls)
+            )
+
+    return Engine()
+
+
 def test_proposer_builds_prompt_and_counts_tokens():
     engine = _scripted_engine(REPLY)
     proposer = LemmaProposer(engine, max_width=4)
@@ -175,3 +200,54 @@ def test_proposer_json_reply_still_understood():
     engine = _scripted_engine(REPLY)
     proposer = LemmaProposer(engine, max_width=4)
     assert len(proposer.propose(ROOT)) == 2
+
+
+# -- Retry semantics (v18 planner) -------------------------------------------
+#
+# A single raw draw of the completion model can degenerate into
+# sorry-regurgitation; the proposer re-draws until one parses. Every draw
+# is charged (tokens and plan_calls), so retries cannot hide their cost.
+
+SORRY_LOOP = (
+    "theorem lean_workbook_plus_58435 : P := by sorry\n"
+    "theorem lean_workbook_plus_58436 : Q := by sorry\n"
+)
+
+
+def test_proposer_retries_until_one_draw_parses():
+    engine = _degenerate_engine([SORRY_LOOP, LEAN_REPLY])
+    proposer = LemmaProposer(engine, max_width=4, tries=3)
+    lemmas = proposer.propose(ROOT)
+    assert len(lemmas) == 2
+    assert proposer.last_draws == 2  # stopped at the first good draw
+    assert proposer.last_tokens == 300  # 100 + 200: both draws charged
+
+
+def test_proposer_retry_exhaustion_charges_every_draw():
+    engine = _degenerate_engine([SORRY_LOOP])
+    proposer = LemmaProposer(engine, max_width=4, tries=3)
+    assert proposer.propose(ROOT) == []
+    assert proposer.last_draws == 3
+    assert proposer.last_tokens == 600  # 100 + 200 + 300
+
+
+def test_proposer_good_first_draw_makes_one_call_despite_tries():
+    engine = _degenerate_engine([LEAN_REPLY])
+    proposer = LemmaProposer(engine, max_width=4, tries=3)
+    assert len(proposer.propose(ROOT)) == 2
+    assert proposer.last_draws == 1
+
+
+def test_proposer_default_is_single_draw():
+    # The pre-v18 behavior every earlier experiment relied on.
+    proposer = LemmaProposer(_scripted_engine(SORRY_LOOP), max_width=4)
+    assert proposer.propose(ROOT) == []
+    assert proposer.last_draws == 1
+    assert proposer.last_tokens == 7
+
+
+def test_proposer_rejects_nonpositive_tries():
+    import pytest
+
+    with pytest.raises(ValueError):
+        LemmaProposer(_scripted_engine(REPLY), max_width=4, tries=0)

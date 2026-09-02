@@ -27,12 +27,18 @@ Two protocol notes that differ from the official pipeline and are
              dpskcot handler compiles the model's whole block instead
     planner the lemma-decomposition planner (our contribution, not
              part of the official pipeline) asks the same frozen
-             model in raw-completion mode — the validated v16
-             "continue the Lean file" protocol. In chat mode the
-             model answers planning prompts with a long prose essay
-             and no parseable lemmas (measured: 4096-token essays,
-             zero complete declarations), so the raw prefill prompt
-             is the one that works for this GGUF.
+             model in raw-completion mode: in chat mode this model
+             answers planning prompts with 4096-token prose essays
+             and zero parseable lemmas (measured), so the planner
+             keeps the v16-proven "continue the Lean file" protocol.
+             Two measured upgrades over v16: up to
+             ``--planner-tries`` draws per stalled theorem (a single
+             draw stochastically degenerates into sorry-regurgitation
+             — pretraining-prior Lean-workbook statements — on
+             roughly half of draws), and a ``stop: ["sorry"]`` rule
+             so a degenerating draw aborts in seconds instead of
+             burning its whole token cap. Every draw is charged to
+             plan_calls and tokens.
     transport Ollama /api/chat at temperature 1.0 / top-p 0.95 —
              the same sampling, a local Q8_0 quantization of the model
 
@@ -155,6 +161,12 @@ def main() -> int:
         help="raw-completion token cap for the lemma planner (2048 cut "
         "miniF2F tactic bodies mid-generation in probing)",
     )
+    parser.add_argument(
+        "--planner-tries", type=int, default=3,
+        help="planner draws per stalled theorem; a single raw draw "
+        "stochastically degenerates into sorry-regurgitation, so the "
+        "proposer re-draws until one parses (every draw charged)",
+    )
     parser.add_argument("--timeout", type=float, default=600.0)
     parser.add_argument("--check-timeout", type=float, default=300.0)
     parser.add_argument("--output", default=None)
@@ -213,7 +225,8 @@ def main() -> int:
         # Two engines, one frozen model: official dpskcot chat for proof
         # samples; raw-completion prefill for the planner (the v16-proven
         # protocol — the chat model answers planning prompts with prose
-        # essays, never parseable lemmas).
+        # essays, never parseable lemmas). The stop rule aborts a draw the
+        # moment it degenerates into the sorry-regurgitation prior.
         planner_engine = OllamaEngine(
             model=args.model,
             base_url=args.base_url,
@@ -223,6 +236,7 @@ def main() -> int:
             extra_payload={"template": "{{ .Prompt }}", "keep_alive": "60m"},
             temperature=1.0,
             top_p=0.95,
+            stop=["sorry"],
         )
         return ProofHarness(
             engine,
@@ -234,7 +248,8 @@ def main() -> int:
             max_depth=args.max_depth,
             library=library,
             proposer=LemmaProposer(
-                planner_engine, max_width=args.max_width
+                planner_engine, max_width=args.max_width,
+                tries=args.planner_tries,
             ),
         )
 

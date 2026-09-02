@@ -365,7 +365,9 @@ class ProofHarness:
         self._charge(pool, self.plan_cost, record, state, tag="plan")
         lemmas = self.proposer.propose(node.statement)
         state["tokens"] += self.proposer.last_tokens
-        state["plan_calls"] += 1
+        # plan_calls counts model draws, not proposals: a retried planner
+        # (tries > 1) must account every draw it spent.
+        state["plan_calls"] += self.proposer.last_draws
         if not lemmas:
             return None
         # Section 26 merge / Section 9.2 similarity edges: a proposed lemma
