@@ -17,6 +17,15 @@ import re
 #: A complete top-level proposition declaration: ``theorem name ... := by``.
 _DECL_RE = re.compile(r"^\s*(?:theorem|lemma)\s+([A-Za-z_][A-Za-z0-9_.']*)")
 _FENCE_LINE_RE = re.compile(r"^\s*```.*$", re.MULTILINE)
+#: Leading docstrings, module docs, line comments, and attributes are prose
+#: around a declaration, not part of its proposition (miniF2F statements
+#: arrive documented; the key must not depend on the documentation).
+_LEADING_PROSE_RES = (
+    re.compile(r"\A\s*/--.*?-/(?=\s)", re.DOTALL),  # docstring
+    re.compile(r"\A\s*/-!.*?-/(?=\s)", re.DOTALL),  # module doc
+    re.compile(r"\A\s*--[^\n]*"),                  # line comment
+    re.compile(r"\A\s*@\[[^\n]*\]"),                # attribute
+)
 # The first ":=" that is not inside a comment/structure field is, for our
 # purposes, the signature/body separator; declarations we handle always end
 # their signature with ":= by".
@@ -99,20 +108,36 @@ def body_after_by(text: str) -> str:
     return text[index + len(marker):].strip()
 
 
+def _strip_leading_prose(text: str) -> str:
+    """Drop docstrings/attributes/line comments preceding a declaration."""
+    stripped = text
+    changed = True
+    while changed:
+        changed = False
+        for pattern in _LEADING_PROSE_RES:
+            match = pattern.match(stripped)
+            if match is not None:
+                stripped = stripped[match.end():]
+                changed = True
+    return stripped
+
 def signature_key(text: str) -> str | None:
     """A name-independent identity for a declaration's proposition.
 
     Strips the declared name (FormalMATH statements embed unique names, and
     model-proposed lemmas get renamed) plus the proof body, then collapses
     whitespace. Two declarations with the same key state the same proposition,
-    which is what cross-task lemma reuse keys on. Returns None when the text
-    is not recognizable as a proposition declaration.
+    which is what cross-task lemma reuse keys on. A leading docstring or
+    attribute block is skipped and excluded from the key: miniF2F statements
+    carry documentation prose, which is not part of the proposition. Returns
+    None when the text is not recognizable as a proposition declaration.
     """
-    match = _DECL_RE.search(text)
+    probe = _strip_leading_prose(text)
+    match = _DECL_RE.search(probe)
     if match is None:
         return None
-    split = _BODY_SPLIT_RE.search(text, match.end())
-    head = text[: split.start()] if split else text
+    split = _BODY_SPLIT_RE.search(probe, match.end())
+    head = probe[: split.start()] if split else probe
     head = head[: match.start(1)] + head[match.end(1):]
     return " ".join(head.split())
 

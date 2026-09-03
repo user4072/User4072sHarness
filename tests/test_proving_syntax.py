@@ -72,6 +72,28 @@ def test_signature_key_ignores_name_and_body():
     assert a is not None and "foo" not in a
     assert signature_key("garbage") is None
 
+def test_signature_key_skips_leading_docstring():
+    # miniF2F statements arrive documented; the prose is not the proposition.
+    documented = (
+        "/-- The volume of a cone is V = (1/3)Bh. -/\n"
+        "theorem a_name (h : P) : Q := by\n  exact h"
+    )
+    bare = "theorem other_name (h : P) : Q := by\n  some other proof"
+    assert signature_key(documented) == signature_key(bare)
+    assert "cone" not in signature_key(documented)
+
+def test_signature_key_docstring_is_not_identity():
+    a = "/-- one prose -/\ntheorem t1 : Q := by\n  x"
+    b = "/-- entirely different prose -/\ntheorem t2 : Q := by\n  y"
+    assert signature_key(a) == signature_key(b)
+
+def test_signature_key_skips_attributes_and_line_comments():
+    attr = "@[simp]\ntheorem t1 : Q := by\n  x"
+    comment = "-- note\ntheorem t2 : Q := by\n  y"
+    bare = "theorem t9 : Q := by\n  z"
+    assert signature_key(attr) == signature_key(bare)
+    assert signature_key(comment) == signature_key(bare)
+
 
 def test_strip_code_fences():
     fenced = "```lean4\ntheorem t : P := by rfl\n```"
