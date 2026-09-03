@@ -240,3 +240,94 @@ def test_skill_cost_is_charged_exactly(tmp_path):
     ).solve(context=CTX, statement=STMT, theorem_name="main_thm")
     # 2 flat samples + 1 plan + 2 node samples (c2, root) + 1 skill = 5.25
     assert record["budget_spent"] == 5.25
+
+
+# -- report rendering --------------------------------------------------
+
+
+def _mini_summary() -> dict:
+    from experiments.v16_proof_dag import summarize
+
+    return summarize(
+        [
+            {
+                "outcomes": {"A": True, "B": True, "C": True, "D": True},
+                "samples": 1,
+                "tokens": 100,
+                "direct": {"n_samples": 1},
+                "states": {"path": ["solo", "resolve"]},
+                "energy": 2.0,
+            },
+            {
+                "outcomes": {"A": False, "B": False, "C": False, "D": True},
+                "samples": 10,
+                "tokens": 400,
+                "direct": {"n_samples": 8},
+                "states": {"path": ["solo", "decomposition", "resolve"]},
+                "energy": 12.0,
+                "dag": {"nodes": [
+                    {"id": "root", "depth": 0},
+                    {"id": "root.c1", "depth": 1},
+                ]},
+            },
+        ],
+        8,
+    )
+
+
+def test_render_report_with_growth_and_mechanisms():
+    import importlib
+
+    spec = importlib.util.spec_from_file_location(
+        "v19_minif2f_full",
+        __import__("pathlib").Path(__file__).resolve().parents[1]
+        / "experiments" / "v19_minif2f_full.py",
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    counters = {
+        "skill_reuses": 2,
+        "feedback_uses": 5,
+        "prove_calls": 9,
+        "block_found": 7,
+        "header_found": 6,
+        "multi_decl": 1,
+        "planner_calls": 0,
+        "library_growth": {
+            "t0": {"task_id": "t0", "size": 1, "skill_reuses": 0,
+                   "feedback_uses": 0},
+            "t1": {"task_id": "t1", "size": 4, "skill_reuses": 2,
+                   "feedback_uses": 5},
+        },
+    }
+    report = module.render_report(
+        _mini_summary(), "Goedel", counters, 12.0,
+        error_feedback=True, library_on=True,
+    )
+    assert "node-level skill reuses: 2" in report
+    assert "error-digest injections: 5" in report
+    assert "lemma library growth: 1 entries after the first theorem " \
+           "-> 4 after the last" in report
+    assert "skill reuse ON; error feedback ON" in report
+
+
+def test_render_report_without_library_is_clean():
+    import importlib
+    import pathlib
+
+    spec = importlib.util.spec_from_file_location(
+        "v19_minif2f_full",
+        pathlib.Path(__file__).resolve().parents[1]
+        / "experiments" / "v19_minif2f_full.py",
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    report = module.render_report(
+        _mini_summary(), "Goedel", {"skill_reuses": 0}, 5.0,
+        error_feedback=False, library_on=False,
+    )
+    # No library -> no growth line; both mechanisms report their ablation
+    # state honestly.
+    assert "lemma library growth" not in report
+    assert "skill reuse OFF (ablation)" in report
+    assert "error feedback OFF (ablation)" in report

@@ -96,7 +96,7 @@ def render_report(
         total = counters.get(key, 0)
         lines.append(f"- {label}: {total}")
     growth = counters.get("library_growth") or {}
-    entries = list(growth.values()) if library is not None else []
+    entries = list(growth.values()) if library_on else []
     if entries:
         lines.append(
             f"- lemma library growth: {entries[0]['size']} entries after the "
