@@ -50,6 +50,28 @@ from ach.topology.similarity import similarity
 PROMPT_PREFIX = "\nComplete the following Lean 4 code:\n```lean4\n"
 
 
+def feedback_digest(errors: list[str], *, cap: int = 3, width: int = 200) -> str:
+    """Compact Lean comment of prior kernel rejections (v19 mechanism B).
+
+    Rendered as a block comment so it can sit between the import context
+    and the declarations without elaborating: the model is *told* what the
+    kernel rejected, the checked code is untouched. Whitespace-normalized
+    and capped so the note cannot crowd out the goal it annotates.
+    """
+    if not errors:
+        return ""
+    shown = errors[-cap:]
+    lines = [
+        " ".join(str(e).split())[:width] or "(kernel gave no message)"
+        for e in shown
+    ]
+    body = "\n".join(f"  error: {line}" for line in lines)
+    return (
+        f"/- kernel rejected earlier attempts on this goal "
+        f"(last {len(shown)}):\n{body}\n-/\n"
+    )
+
+
 class ProofHarness:
     """Runs one theorem through skill reuse, sampling, and lemma decomposition."""
 
@@ -71,6 +93,7 @@ class ProofHarness:
         premise_similarity: float = 0.0,
         max_extra_premises: int = 2,
         library_similarity: float = 0.0,
+        error_feedback: bool = False,
     ):
         if k_direct < 1:
             raise ValueError("k_direct must be at least 1")
@@ -105,6 +128,13 @@ class ProofHarness:
         # 0.0 disables. Every candidate is kernel-checked, so a wrong hit
         # costs time, never soundness.
         self.library_similarity = library_similarity
+        # v19 mechanism B (Section 9.1 local interaction): from a structural
+        # node's second sample on, a digest of the kernel's previous
+        # rejections rides in the prompt as a Lean comment. Off by default;
+        # the direct phase (arms A/B/C) never uses it, so the paired B-vs-D
+        # stream invariant is preserved. Prompt tokens are charged by the
+        # engine (prompt_eval + eval), so the digest is never free.
+        self.error_feedback = error_feedback
 
     # -- public API -------------------------------------------------------
 
@@ -140,6 +170,10 @@ class ProofHarness:
             "library_hits": 0,
             "samples": 0,
             "merges": 0,
+            "skill_reuses": 0,
+            "skill_sources": [],
+            "feedback_uses": 0,
+            "node_errors": {},
             "sm": sm,
             "sig_index": sig_index,
         }
@@ -152,6 +186,9 @@ class ProofHarness:
             "outcomes": {"A": False, "B": False, "C": False, "D": False},
             "skill_hit": False,
             "library_hits": 0,
+            "skill_reuses": 0,
+            "skill_sources": [],
+            "feedback_uses": 0,
             "direct": {"n_samples": 0, "first_success": None},
             "dag": None,
             "structure": "failed",
@@ -329,6 +366,10 @@ class ProofHarness:
                 node.status = NodeStatus.FAILED
             return
 
+        # v19 mechanism A: cross-theorem skill reuse answers a non-root goal
+        # before any sampling is spent on it (zero samples on a hit).
+        if self._try_node_skill(dag, node, context, record, state, pool):
+            return
         self._prove_directly(dag, node, context, record, state, pool)
         if node.status is not NodeStatus.FAILED or node.depth >= self.max_depth:
             return
@@ -342,6 +383,51 @@ class ProofHarness:
         if dag.dep_proofs(node):
             node.status = NodeStatus.OPEN
             self._prove_directly(dag, node, context, record, state, pool)
+
+    def _try_node_skill(
+        self,
+        dag: ProofDAG,
+        node: ProofNode,
+        context: str,
+        record: dict[str, Any],
+        state: dict[str, Any],
+        pool: Budget,
+    ) -> bool:
+        """v19 mechanism A: reuse a stored proof for a *non-root* goal.
+
+        The root's skill path is ``_try_skill``; this is the cross-theorem
+        channel — a subgoal proposed during theorem B whose proposition
+        matches a lemma proved during theorem A is answered from the library
+        (re-verified by the kernel) instead of being re-sampled from
+        scratch. Keys are name-independent proposition signatures, so the
+        stored statement may carry a different theorem name.
+        """
+        if self.library is None or node.depth == 0:
+            return False
+        entry = self.library.lookup(context, node.statement)
+        if entry is None:
+            return False
+        if not self._charge(pool, self.skill_cost, record, state, tag="skill"):
+            return False
+        state["library_hits"] += 1
+        key = entry["key"]
+        check = self.verifier.check(entry["proof_text"])
+        self.library.record_use(key, check.verified)
+        if not check.verified:
+            # Same discipline as the root path: a stored block that no
+            # longer verifies is dead weight, dropped on first contact.
+            self.library.remove(key)
+            return False
+        node.status = NodeStatus.PROVED
+        node.proof_text = entry["proof_text"]
+        state["skill_reuses"] += 1
+        state["skill_sources"].append(
+            {"node": node.id, "source_task": entry.get("source_task", "")}
+        )
+        # Mid-path skill is a tier-0 transition; the structural run level
+        # stays as-is (the decomposition that produced this node is real).
+        state["sm"].begin_skill(node_id=node.id, key=key)
+        return True
 
     def _try_decompose(
         self,
@@ -446,13 +532,22 @@ class ProofHarness:
         # The completer must see the proved lemmas it may reference: they are
         # shown as preceding declarations, exactly as they will be checked.
         prefix = join_declarations([*extras, *deps, node.statement])
-        prompt = PROMPT_PREFIX + context + prefix
+        # v19 mechanism B: prior rejections of *this goal*, accumulated per
+        # node (a reopened node remembers its earlier samples too). The
+        # digest rides between the import context and the declarations; it
+        # is never part of check_code, so verification is untouched.
+        node_errors = state["node_errors"].setdefault(node.id, [])
         for _ in range(self.node_samples):
             if not self._charge(
                 pool, self.sample_cost, record, state, tag="node_sample"
             ):
                 node.status = NodeStatus.PRUNED
                 return
+            prompt = PROMPT_PREFIX + context
+            if self.error_feedback and node_errors:
+                prompt += feedback_digest(node_errors)
+                state["feedback_uses"] += 1
+            prompt += prefix
             completion, tokens = self._sample(prompt)
             state["tokens"] += tokens
             node.samples_spent += 1
@@ -466,6 +561,8 @@ class ProofHarness:
                 node.proof_text = check_code
                 self._consolidate(context, node, record)
                 return
+            if self.error_feedback:
+                node_errors.extend(check.errors or ["kernel check failed"])
         node.status = NodeStatus.FAILED
 
     def _consolidate(
@@ -587,6 +684,9 @@ class ProofHarness:
                 "plan_calls": state["plan_calls"],
                 "merges": state["merges"],
                 "library_hits": state["library_hits"],
+                "skill_reuses": state["skill_reuses"],
+                "skill_sources": list(state["skill_sources"]),
+                "feedback_uses": state["feedback_uses"],
                 "guards": list(state["guards"]),
                 "budget_spent": terms["cost"],
                 "budget_left": round(pool.remaining, 3),
