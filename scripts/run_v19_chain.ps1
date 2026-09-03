@@ -4,9 +4,9 @@
 #                     (results/v19_minif2f_full_Goedel-Prover-V2-8B.Q8_0.json,
 #                      library results/v19_lemma_library.json)
 # Stage 2  v19-nolib  first 100 theorems, reuse OFF, feedback ON
-#                     (--library '' — the mechanism-A ablation)
+#                     (--library '' - the mechanism-A ablation)
 # Stage 3  v19-nofb   first 100 theorems, reuse ON, feedback OFF
-#                     (--no-error-feedback, its own fresh library — the
+#                     (--no-error-feedback, its own fresh library - the
 #                      mechanism-B ablation)
 #
 # All stages use the fixed dataset order (deployment-honest: the harness
@@ -48,7 +48,7 @@ try {
     -UseBasicParsing -TimeoutSec 10
   Log ("ollama health check: HTTP " + $resp.StatusCode)
 } catch {
-  Log ("ollama health check FAILED: " + $_.Exception.Message + " (aborting — start Ollama and re-launch)")
+  Log ("ollama health check FAILED: " + $_.Exception.Message + " (aborting - start Ollama and re-launch)")
   exit 1
 }
 
