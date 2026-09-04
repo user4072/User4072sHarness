@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -273,10 +274,15 @@ def main() -> int:
         )
 
     def save_checkpoint() -> None:
-        out_path.write_text(
+        # Atomic write (tmp + os.replace): a crash or power cut mid-write
+        # must never truncate a checkpoint the next run resumes from. Same
+        # discipline as LemmaLibrary.save.
+        tmp = out_path.with_suffix(out_path.suffix + ".tmp")
+        tmp.write_text(
             json.dumps(list(done.values()), ensure_ascii=False, indent=1),
             encoding="utf-8",
         )
+        os.replace(tmp, out_path)
 
     counters: dict[str, object] = {}
     counters_path = out_path.with_name(out_path.stem + ".counters.json")
@@ -355,9 +361,13 @@ def main() -> int:
                 for key, value in fresh.items():
                     counters[key] = counters.get(key, 0) + value
                 update_telemetry(record)
-                counters_path.write_text(
+                counters_tmp = counters_path.with_suffix(
+                    counters_path.suffix + ".tmp"
+                )
+                counters_tmp.write_text(
                     json.dumps(counters), encoding="utf-8"
                 )
+                os.replace(counters_tmp, counters_path)
                 save_checkpoint()
                 if library is not None:
                     library.save()
