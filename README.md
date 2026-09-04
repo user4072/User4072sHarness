@@ -1,6 +1,6 @@
-# Adaptive Cognitive Harness (ACH)
+# User4072's Harness
 
-A model-agnostic cognitive runtime that dynamically organizes computation,
+A model-agnostic runtime that dynamically organizes computation,
 memory, communication, and resources around a task.
 
 This repository implements the research specification in
@@ -409,3 +409,7 @@ proving runs with the local Goedel prover (v15), finishing the overnight
 API evaluation (MMLU-100 retry, stratified LiveBench-50, topology pilot
 via `scripts/run_api_finish.py`), then GitHub publication and the paper
 draft (see `paper/`).
+
+## License
+
+Released under the MIT License — see [LICENSE](LICENSE).
