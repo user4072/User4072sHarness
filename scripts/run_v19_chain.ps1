@@ -31,13 +31,30 @@ function Log($msg) {
 }
 
 function Run-Stage($name, $argList, $logName) {
+  # A branch switch mid-run leaves the working tree without the v19
+  # experiment; every later stage would then fail instantly and the
+  # chain would still claim completion. Guard before spending anything.
+  if (-not (Test-Path "$repo\experiments\v19_minif2f_full.py")) {
+    Log "$name ABORT: experiments\v19_minif2f_full.py missing from the working tree (branch switched?) - restore theorem-proving and relaunch"
+    exit 1
+  }
   Log "$name starting: $argList"
   $p = Start-Process -FilePath $py -ArgumentList $argList `
     -WorkingDirectory $repo -WindowStyle Hidden -PassThru `
     -RedirectStandardOutput "$repo\results\$logName" `
     -RedirectStandardError "$repo\results\$logName.err"
-  Wait-Process -Id $p.Id
+  if ($null -eq $p) {
+    Log "$name ABORT: Start-Process failed to spawn (see v19_chain_err.log)"
+    exit 1
+  }
+  # WaitForExit (not Wait-Process): the process object keeps its
+  # ExitCode, so failures are visible in the chain log instead of blank.
+  $p.WaitForExit()
   Log "$name finished: exit=$($p.ExitCode)"
+  if ($p.ExitCode -ne 0) {
+    Log "$name ABORT: nonzero exit - later stages share this breakage, so the chain stops here. All stages resume; fix and relaunch."
+    exit 1
+  }
   return $p.ExitCode
 }
 
@@ -60,10 +77,14 @@ Run-Stage 'v19-full' @(
 ) 'v19_full.log'
 
 # Stage 2: mechanism-A ablation (no library, feedback on), first 100.
+# --no-library, never --library '': PowerShell 5.1's Start-Process
+# rejects an ArgumentList containing an empty string (validation
+# error, non-terminating, no process spawned), which is what silently
+# skipped this stage on the first chain run.
 Run-Stage 'v19-nolib' @(
   '-u','-m','experiments.v19_minif2f_full',
   '--limit','100',
-  '--library','',
+  '--no-library',
   '--output', "results/v19_minif2f_nolib_$model.json"
 ) 'v19_nolib.log'
 

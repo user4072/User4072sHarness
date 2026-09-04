@@ -160,6 +160,12 @@ def main() -> int:
         "reuse — the v19-nolib ablation)",
     )
     parser.add_argument(
+        "--no-library", action="store_true",
+        help="disable the lemma library (same as --library ''; a real "
+        "flag so chain scripts never pass an empty-string argument "
+        "through Start-Process, which PowerShell 5.1 rejects)",
+    )
+    parser.add_argument(
         "--error-feedback", dest="error_feedback",
         action=argparse.BooleanOptionalAction, default=True,
         help="verifier-error digest in node prompts from the 2nd sample "
@@ -203,6 +209,8 @@ def main() -> int:
     if not selected:
         print("no miniF2F tasks selected")
         return 1
+    if args.no_library:
+        args.library = ""
     print(
         f"{len(selected)} miniF2F theorems | K={args.k_direct} | node "
         f"samples {args.node_samples} | max_width {args.max_width} | "
