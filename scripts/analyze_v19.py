@@ -140,8 +140,15 @@ def reuse_analysis(real: list[dict], order: dict[str, int]) -> dict:
     for r in real:
         for src in r.get("skill_sources") or []:
             sources += 1
-            src_id = src if isinstance(src, str) else src.get("task_id")
+            # str form: a bare task id; dict form: the harness records
+            # {"node": ..., "source_task": ...} (see _try_node_skill)
+            src_id = (
+                src
+                if isinstance(src, str)
+                else (src.get("source_task") or src.get("task_id"))
+            )
             if src_id and src_id in order and r["task_id"] in order:
+                distances.append(abs(order[src_id] - order[r["task_id"]]))
                 distances.append(
                     abs(order[src_id] - order[r["task_id"]])
                 )
