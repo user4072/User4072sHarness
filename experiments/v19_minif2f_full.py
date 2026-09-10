@@ -36,7 +36,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 import time
 from pathlib import Path
@@ -44,6 +43,7 @@ from pathlib import Path
 from ach.inference.dpsk import DpskProverEngine, reset_counters
 from ach.inference.lean_repl import LeanReplVerifier, default_repl_paths
 from ach.inference.llm import OllamaEngine
+from ach.io_utils import atomic_write
 from ach.proving.decomposer import LemmaProposer
 from ach.proving.harness import ProofHarness
 from ach.proving.library import LemmaLibrary
@@ -282,15 +282,15 @@ def main() -> int:
         )
 
     def save_checkpoint() -> None:
-        # Atomic write (tmp + os.replace): a crash or power cut mid-write
-        # must never truncate a checkpoint the next run resumes from. Same
-        # discipline as LemmaLibrary.save.
-        tmp = out_path.with_suffix(out_path.suffix + ".tmp")
-        tmp.write_text(
+        # Atomic write (tmp + replace with lock retry): a crash or power
+        # cut mid-write must never truncate a checkpoint the next run
+        # resumes from. Same discipline as LemmaLibrary.save. A lock that
+        # outlives the retry window raises on purpose: a run that cannot
+        # checkpoint must stop spending, and the chain aborts loudly.
+        atomic_write(
+            out_path,
             json.dumps(list(done.values()), ensure_ascii=False, indent=1),
-            encoding="utf-8",
         )
-        os.replace(tmp, out_path)
 
     counters: dict[str, object] = {}
     counters_path = out_path.with_name(out_path.stem + ".counters.json")
@@ -369,16 +369,22 @@ def main() -> int:
                 for key, value in fresh.items():
                     counters[key] = counters.get(key, 0) + value
                 update_telemetry(record)
-                counters_tmp = counters_path.with_suffix(
-                    counters_path.suffix + ".tmp"
-                )
-                counters_tmp.write_text(
-                    json.dumps(counters), encoding="utf-8"
-                )
-                os.replace(counters_tmp, counters_path)
+                try:
+                    atomic_write(counters_path, json.dumps(counters))
+                except PermissionError as exc:
+                    # Telemetry self-heals: the in-memory dict is the
+                    # source of truth and the next theorem rewrites the
+                    # whole file, so deferring is logged, never fatal.
+                    print(f"  counters save deferred: {exc}")
                 save_checkpoint()
                 if library is not None:
-                    library.save()
+                    try:
+                        library.save()
+                    except PermissionError as exc:
+                        # Entries stay in memory and every save rewrites
+                        # the full file, so this at most stales the
+                        # on-disk library until the next theorem saves.
+                        print(f"  library save deferred: {exc}")
                 outcome = record["outcomes"]
                 verdict = (
                     "SKILL"
@@ -414,7 +420,13 @@ def main() -> int:
     finally:
         verifier.close()
         if library is not None:
-            library.save()
+            try:
+                library.save()
+            except PermissionError as exc:
+                # Records and telemetry are already checkpointed, so the
+                # run is complete; only library entries learned since
+                # the last successful save are lost from disk.
+                print(f"  WARNING: final library save failed: {exc}")
 
     records = list(done.values())
     summary = summarize(records, args.k_direct)

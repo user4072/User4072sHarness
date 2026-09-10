@@ -49,9 +49,28 @@ function Run-Stage($name, $argList, $logName) {
   }
   # WaitForExit (not Wait-Process): the process object keeps its
   # ExitCode, so failures are visible in the chain log instead of blank.
+  # PS 5.1 still sometimes leaves ExitCode null after WaitForExit; a null
+  # would compare unequal to 0 and abort a SUCCESSFUL stage, so fall back
+  # to the stage's own success line ('elapsed N min', printed by main()
+  # only at exit 0) before deciding.
   $p.WaitForExit()
-  Log "$name finished: exit=$($p.ExitCode)"
-  if ($p.ExitCode -ne 0) {
+  $code = $null
+  try { if ($p.HasExited) { $code = $p.ExitCode } } catch { $code = $null }
+  if ($null -eq $code) {
+    # ExitCode is unreadable for the venv's WindowsApps python shim even
+    # after WaitForExit (observed live in the chain log: 'exit=' blank), so
+    # the marker below is the primary signal, not a nicety.
+    Start-Sleep -Milliseconds 500   # let PS finish draining the redirect
+    $ok = $false
+    if (Test-Path "$repo\results\$logName") {
+      $ok = Select-String -Path "$repo\results\$logName" -Pattern '^elapsed ' -Quiet
+    }
+    if ($ok) { $code = 0; $verdict = 'success' } else { $code = 1; $verdict = 'no success line' }
+    Log "$name finished: exit unreadable (PS 5.1 quirk); $verdict -> treating as exit $code"
+  } else {
+    Log "$name finished: exit=$code"
+  }
+  if ($code -ne 0) {
     Log "$name ABORT: nonzero exit - later stages share this breakage, so the chain stops here. All stages resume; fix and relaunch."
     exit 1
   }

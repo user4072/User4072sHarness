@@ -14,10 +14,10 @@ same mathematics across sources.
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 from typing import Any
 
+from ach.io_utils import atomic_write
 from ach.proving.syntax import signature_key
 
 
@@ -135,10 +135,9 @@ class LemmaLibrary:
     def save(self) -> None:
         if self.path is None:
             return
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_suffix(self.path.suffix + ".tmp")
-        tmp.write_text(
+        # atomic_write retries through the WinError-5 replace locks that
+        # killed the v19 chain; a lock that outlives its window raises.
+        atomic_write(
+            self.path,
             json.dumps(list(self.entries.values()), ensure_ascii=False, indent=1),
-            encoding="utf-8",
         )
-        os.replace(tmp, self.path)
