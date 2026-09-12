@@ -49,7 +49,7 @@ def test_parse_dedupes_by_proposition():
 
 def test_parse_caps_width():
     reply = '{"lemmas": %s}' % json.dumps(
-        [L1, L2, "theorem third : True := by trivial"]
+        [L1, L2, "theorem third : 3 = 3 := by rfl"]
     )
     out = parse_lemma_reply(reply, base_name="m", max_width=2)
     assert len(out) == 2
@@ -117,8 +117,8 @@ def test_proposer_validation():
 HEAD = "theorem main_thm_aux1 :"
 
 LEAN_REPLY = (
-    " True := by\n"
-    "  trivial\n"
+    " 1 + 0 = 1 := by\n"
+    "  rfl\n"
     "\n"
     "theorem main_thm_aux2 : 1 + 1 = 2 := by\n"
     "  norm_num\n"
@@ -129,7 +129,7 @@ def test_parse_plan_extracts_continuation_declarations():
     out = parse_lemma_plan(HEAD + LEAN_REPLY, base_name="main_thm", max_width=4)
     assert len(out) == 2
     assert out[0].startswith("theorem main_thm_aux1 ")
-    assert "True" in out[0]
+    assert "1 + 0 = 1" in out[0]
     assert out[1].startswith("theorem main_thm_aux2 ")
     assert "1 + 1 = 2" in out[1]
 
@@ -137,13 +137,13 @@ def test_parse_plan_extracts_continuation_declarations():
 def test_parse_plan_drops_incomplete_and_sorry():
     text = (
         "theorem a_aux1 : P := by sorry\n"
-        "theorem a_aux2 : True := by trivial\n"
-        "theorem a_aux3 : Q := by"
+        "theorem a_aux2 : 1 = 1 := by rfl\n"
+        "theorem a_aux3 : Q := by\n"
     )
     out = parse_lemma_plan(text, base_name="a", max_width=4)
     assert len(out) == 1
     assert out[0].split()[1] == "a_aux1"  # survivor renamed into sequence
-    assert "True" in out[0]
+    assert "1 = 1" in out[0]
 
 
 def test_parse_plan_dedupes_by_proposition():
@@ -157,7 +157,7 @@ def test_parse_plan_dedupes_by_proposition():
 
 def test_parse_plan_caps_width():
     text = (
-        "theorem x_aux1 : True := by trivial\n"
+        "theorem x_aux1 : 0 = 0 := by rfl\n"
         "theorem x_aux2 : 1 = 1 := by rfl\n"
         "theorem x_aux3 : 2 = 2 := by rfl\n"
     )
@@ -167,7 +167,7 @@ def test_parse_plan_caps_width():
 
 def test_parse_plan_trims_prose_after_proof():
     text = (
-        "theorem x_aux1 : True := by trivial\n"
+        "theorem x_aux1 : 0 = 0 := by rfl\n"
         "Now the second helper fact:\n"
         "theorem x_aux2 : 1 = 1 := by rfl\n"
     )
@@ -251,3 +251,88 @@ def test_proposer_rejects_nonpositive_tries():
 
     with pytest.raises(ValueError):
         LemmaProposer(_scripted_engine(REPLY), max_width=4, tries=0)
+
+
+# -- H6 anti-degeneration and informed deep splits (v20) ---------------------
+#
+# v19 measured planner degeneration: ``False → goal`` and ``True`` lemmas
+# that pass the completeness check (even the kernel) but are useless as
+# premises, and depth-1.0 splits that never shrink the goal. Admission now
+# refuses those shapes; deep decomposition is informed and width-decayed.
+
+from ach.proving.syntax import signature_key  # noqa: E402
+
+DEGENERATE = (
+    "theorem d1 : False → 1 = 2 := by\n  intro h\n  exact h.elim",
+    "theorem d2 : True := by\n  trivial",
+    "theorem d3 (h : False) : 1 = 2 := by\n  exact h.elim",
+)
+
+
+def test_parse_rejects_degenerate_propositions():
+    reply = '{"lemmas": %s}' % json.dumps(list(DEGENERATE))
+    assert parse_lemma_reply(reply, base_name="m", max_width=4) == []
+    assert parse_lemma_plan("\n".join(DEGENERATE), base_name="m", max_width=4) == []
+
+
+def test_false_disjunction_is_not_degenerate():
+    # ``False ∨ Q`` is a usable premise shape; only the from-False arrow is
+    # refused.
+    ok = "theorem d : False ∨ 1 = 1 := by\n  exact Or.inr rfl"
+    reply = '{"lemmas": %s}' % json.dumps([ok])
+    assert len(parse_lemma_reply(reply, base_name="m", max_width=4)) == 1
+
+
+def test_parse_drops_parent_restatement():
+    parent_key = signature_key("theorem p : 1 + 1 = 2 := by rfl")
+    twin = "theorem c : 1 + 1 = 2 := by\n  rfl"
+    reply = '{"lemmas": %s}' % json.dumps([twin])
+    assert (
+        parse_lemma_reply(reply, base_name="m", max_width=4, parent_key=parent_key)
+        == []
+    )
+
+
+def test_parse_strict_drops_non_shrinking_splits():
+    parent_key = signature_key("theorem p : 1 + 1 = 2 := by rfl")
+    bigger = "theorem c : 1 + 1 + 0 = 2 := by\n  rfl"
+    smaller = "theorem c : 1 = 1 := by\n  rfl"
+    reply = '{"lemmas": %s}' % json.dumps([bigger, smaller])
+    strict = parse_lemma_reply(
+        reply, base_name="m", max_width=4, parent_key=parent_key, strict=True
+    )
+    assert len(strict) == 1 and "1 = 1" in strict[0]
+    free = parse_lemma_reply(
+        reply, base_name="m", max_width=4, parent_key=parent_key, strict=False
+    )
+    assert len(free) == 2
+
+
+def test_proposer_width_decay_and_goal_context():
+    three = '{"lemmas": %s}' % json.dumps(
+        [L1, L2, "theorem third : 3 = 3 := by rfl"]
+    )
+    engine = _scripted_engine(three)
+    proposer = LemmaProposer(engine, max_width=4)
+    lemmas = proposer.propose(
+        ROOT,
+        "main_thm",
+        width=2,
+        goal_context="-- This goal arose inside a larger proof.\n",
+    )
+    # Per-call width decays the cap below the constructor's max_width.
+    assert len(lemmas) == 2
+    assert "-- This goal arose inside a larger proof." in engine.last_prompt
+    assert "prove 2 to 2" in engine.last_prompt
+    assert lemmas[0].startswith("theorem main_thm_aux1 ")
+
+
+def test_proposer_passes_admission_to_both_parsers():
+    # The Lean-native path is as guarded as the JSON path.
+    engine = _scripted_engine(LEAN_REPLY)
+    proposer = LemmaProposer(engine, max_width=4, tries=1)
+    parent_key = signature_key("theorem p : 1 + 0 = 1 := by rfl")
+    out = proposer.propose(ROOT, "m", parent_key=parent_key, strict=True)
+    # ``1 + 0 = 1`` (7 head words) does not shrink ``1 + 0 = 1`` — dropped;
+    # ``1 + 1 = 2`` (7 words) not smaller than 7 either — dropped.
+    assert out == []

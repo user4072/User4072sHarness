@@ -39,7 +39,9 @@ from ach.proving.states import ProofStateMachine
 from ach.proving.syntax import (
     body_after_by,
     clean_completion,
+    declaration_name,
     join_declarations,
+    sanitize_name,
     signature_key,
 )
 from ach.scheduling.resource_manager import Budget
@@ -437,7 +439,14 @@ class ProofHarness:
         state: dict[str, Any],
         pool: Budget,
     ) -> list[ProofNode] | None:
-        """Spend one planning call to give ``node`` auxiliary children."""
+        """Spend one planning call to give ``node`` auxiliary children.
+
+        Deeper splits are informed and constrained (H6 anti-degeneration):
+        the planner sees the ancestor chain and proved siblings as ``--``
+        comment context, width decays with depth (``max(2, max_width -
+        depth)``), and children of depth ≥ 1 must be strictly smaller than
+        their parent — a split that does not shrink the goal is refused.
+        """
         sm: ProofStateMachine = state["sm"]
         node_id = node.id
         if node.depth >= self.max_depth:
@@ -449,7 +458,14 @@ class ProofHarness:
             sm.guard("decompose", node_id)
             return None
         self._charge(pool, self.plan_cost, record, state, tag="plan")
-        lemmas = self.proposer.propose(node.statement)
+        lemmas = self.proposer.propose(
+            node.statement,
+            self._planner_base(dag, node, record),
+            width=max(2, self.max_width - node.depth),
+            goal_context=self._planner_context(dag, node),
+            parent_key=signature_key(node.statement),
+            strict=node.depth >= 1,
+        )
         state["tokens"] += self.proposer.last_tokens
         # plan_calls counts model draws, not proposals: a retried planner
         # (tries > 1) must account every draw it spent.
@@ -494,6 +510,81 @@ class ProofHarness:
             merged=state["merges"],
         )
         return children
+
+    def _ancestors(self, dag: ProofDAG, node: ProofNode) -> list[ProofNode]:
+        """The chain root -> ... -> parent of ``node`` (deps point downward)."""
+        chain: list[ProofNode] = []
+        current = node
+        seen = {node.id}
+        while current.id != "root":
+            parent = next(
+                (
+                    other
+                    for other in dag.nodes.values()
+                    if current.id in other.deps
+                ),
+                None,
+            )
+            if parent is None or parent.id in seen:
+                break
+            chain.append(parent)
+            seen.add(parent.id)
+            current = parent
+        return list(reversed(chain))
+
+    def _planner_base(self, dag: ProofDAG, node: ProofNode, record: dict[str, Any]) -> str:
+        """A declaration-name base unique across the whole DAG.
+
+        Depth-2+ proposals rename to ``<base>_aux<n>`` per call, so the base
+        must differ per *node*, not per theorem: two depth-1 siblings both
+        proposing ``thm_aux1`` would collide inside one composed kernel
+        block. Node-id suffixes make every call's namespace disjoint.
+        """
+        root_name = (
+            record.get("theorem_name")
+            or declaration_name(dag.root.statement)
+            or "thm"
+        )
+        base = sanitize_name(root_name)
+        if node.id != "root":
+            base = f"{base}_{node.id.removeprefix('root.').replace('.', '_')}"
+        return base
+
+    def _planner_context(self, dag: ProofDAG, node: ProofNode) -> str:
+        """Informed deep-decomposition context as ``--`` comment lines.
+
+        A depth-2 split sees: the ancestor chain (so the lemma serves the
+        outer theorem, not an unrelated restatement) and every proved node's
+        proposition (usable premises). Propositions are shown as α-keys —
+        one line, name-independent — because this is context for planning,
+        not code the model continues.
+        """
+        if node.id == "root":
+            return ""
+        parts: list[str] = []
+        ancestors = self._ancestors(dag, node)
+        if ancestors:
+            parts.append(
+                "-- This goal arose inside a larger proof; the outermost goal is:"
+            )
+            for ancestor in ancestors:
+                key = signature_key(ancestor.statement)
+                if key:
+                    parts.append(f"--   {key[:240]}")
+        proved = [
+            other
+            for other in dag.nodes.values()
+            if other.status is NodeStatus.PROVED and other.id != node.id
+        ]
+        if proved:
+            parts.append("-- Already proved inside this proof, usable as premises:")
+            for other in proved[:4]:
+                key = signature_key(other.statement)
+                if key:
+                    parts.append(f"--   {key[:240]}")
+        if not parts:
+            return ""
+        return "\n".join(parts) + "\n"
 
     def _prove_directly(
         self,

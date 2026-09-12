@@ -200,7 +200,10 @@ def test_partial_children_still_feed_assembly():
 
 def test_nested_decomposition_replans_a_failed_child():
     """A failed direct attempt earns the child its own decomposition (S33)."""
-    fresh_prop = "theorem nested_helper : forall n : Nat, 0 + n = n := by\n  simp"
+    # The grandchild must be strictly smaller than its parent (H6 admission
+    # for depth-2 splits): ``n = n`` shrinks ``n + 0 = n``; the equal-size
+    # ``0 + n = n`` restatement would be refused.
+    fresh_prop = "theorem nested_helper : forall n : Nat, n = n := by\n  rfl"
     second_plan = '{"lemmas": %s}' % json.dumps([fresh_prop])
     engine = RouterEngine(
         [PLAN_REPLY, second_plan],
@@ -271,6 +274,50 @@ def test_lemma_restating_the_goal_is_dropped_not_linked():
     # With zero proved premises the assembly is refused (Section 17); the
     # plan produced nothing usable, hence "planner_unhelpful".
     assert record["states"]["resolve_reason"] == "planner_unhelpful"
+
+
+def test_planner_context_informs_deep_splits():
+    """A deep split sees its ancestor chain and proved siblings (H6)."""
+    from ach.proving.dag import NodeStatus, ProofDAG, ProofNode
+
+    harness = _harness(RouterEngine([], []), ScriptedVerifier(lambda _: False))
+    dag = ProofDAG()
+    root = dag.add(ProofNode(id="root", statement=STMT))
+    c1 = dag.add(ProofNode(id="root.c1", statement=L1, depth=1))
+    c2 = dag.add(ProofNode(id="root.c2", statement=L2, depth=1))
+    root.deps = ["root.c1", "root.c2"]
+    c2.status = NodeStatus.PROVED
+    c2.proof_text = "PROOF_BLOCK"
+
+    ancestors = harness._ancestors(dag, c1)
+    assert [node.id for node in ancestors] == ["root"]
+
+    context = harness._planner_context(dag, c1)
+    assert "outermost goal" in context
+    assert "theorem : P" in context  # the root's α-key, one line
+    assert "Already proved" in context
+    # The root's own split carries no context: nothing is deeper than it.
+    assert harness._planner_context(dag, root) == ""
+
+
+def test_planner_base_is_unique_per_node():
+    """Depth-2+ renames cannot collide across siblings (one kernel block)."""
+    from ach.proving.dag import ProofDAG, ProofNode
+
+    harness = _harness(RouterEngine([], []), ScriptedVerifier(lambda _: False))
+    dag = ProofDAG()
+    root = dag.add(ProofNode(id="root", statement=STMT))
+    c1 = dag.add(ProofNode(id="root.c1", statement=L1, depth=1))
+    c2 = dag.add(ProofNode(id="root.c2", statement=L2, depth=1))
+    grandchild = dag.add(
+        ProofNode(id="root.c1.c1", statement=L1, depth=2)
+    )
+    record = {"theorem_name": "main_thm"}
+    bases = {
+        harness._planner_base(dag, node, record)
+        for node in (root, c1, c2, grandchild)
+    }
+    assert bases == {"main_thm", "main_thm_c1", "main_thm_c2", "main_thm_c1_c1"}
 
 
 def test_select_extras_similarity_offering():

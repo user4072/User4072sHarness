@@ -40,7 +40,8 @@ _DECOMPOSE_PROMPT = """import Mathlib
 -- Goal (proof unknown):
 {goal_lines}
 --
--- Plan: first prove {min_width} to {max_width} small auxiliary lemmas, each
+{context_lines}-- Plan: first prove {min_width} to {max_width} small auxiliary lemmas, each
+-- strictly simpler than the goal above, each
 -- with a complete real proof (no sorry), so that the goal follows from them.
 -- Write the auxiliary lemmas now, one after another.
 
@@ -54,33 +55,97 @@ _DECL_START_RE = re.compile(
     r"^[ \t]*(?:theorem|lemma)\s+[A-Za-z_][A-Za-z0-9_.']*", re.MULTILINE
 )
 
+# Degenerate propositions (H6 anti-degeneration guard). Measured on the
+# v19 run: the planner sometimes emits ``False → goal`` lemmas (provable by
+# ``intro h; simp_all``, useless as premises — the parent can never produce
+# False), ``True`` restatements, or ``(h : False)`` hypotheses. These pass
+# a completeness check and even the kernel, so they are rejected on
+# proposition shape. Matched against the α-normalized key, so binder names
+# cannot hide them. ``False ∨ Q``-style lemmas stay admissible: only the
+# useless-from-False arrow is refused.
+_DEGENERATE_RES = (
+    re.compile(r"^theorem : True$"),
+    re.compile(r"^theorem : False (?:→|->)"),
+    re.compile(r"\(v\d+ : False\)"),
+)
+
+
+def is_degenerate_key(key: str) -> bool:
+    """True for propositions that are useless as premises however provable."""
+    return any(pattern.search(key) for pattern in _DEGENERATE_RES)
+
+
+def _admitted(
+    key: str,
+    seen: set[str],
+    *,
+    parent_key: str | None,
+    strict: bool,
+) -> bool:
+    """Admission rule for one proposed lemma's α-key.
+
+    Drops degenerate propositions, restatements of the parent (the root path
+    already drops a lemma restating the goal), duplicates, and — when
+    ``strict`` (depth ≥ 2) — any lemma not strictly smaller than its parent
+    by head word count: a deep split that does not shrink the goal is a
+    degenerate split, not progress (H6).
+    """
+    if key is None or key in seen:
+        return False
+    if is_degenerate_key(key):
+        return False
+    if parent_key is not None:
+        if key == parent_key:
+            return False
+        if strict and len(key.split()) >= len(parent_key.split()):
+            return False
+    return True
+
+
+def _extract_json_lemmas(text: str) -> list | None:
+    """The ``lemmas`` list if ``text`` carries a parseable JSON payload.
+
+    Distinguishes "the model answered in JSON" (a list, possibly empty) from
+    "no JSON here" (None), so the proposer can route to the Lean-native
+    parser only for genuine file continuations — a JSON reply whose lemmas
+    were all refused must not be re-parsed as Lean prose.
+    """
+    if not text:
+        return None
+    match = _JSON_RE.search(text)
+    if match is None:
+        return None
+    try:
+        payload = json.loads(match.group(0))
+    except json.JSONDecodeError:
+        return None
+    raw = payload.get("lemmas") if isinstance(payload, dict) else None
+    return raw if isinstance(raw, list) else None
+
 
 def parse_lemma_reply(
     text: str,
     *,
     base_name: str,
     max_width: int,
+    parent_key: str | None = None,
+    strict: bool = False,
 ) -> list[str]:
     """Parse and validate a JSON planner reply into renamed lemma declarations.
 
     Tolerates code fences and surrounding prose. A proposal is admitted only
     if it looks like a complete ``:= by`` declaration with a non-empty,
-    sorry-free body; everything else is dropped. Accepted declarations are
-    renamed to ``<base>_aux<n>`` so they cannot collide with each other or
-    with the root theorem, deduplicated by proposition signature, and capped
-    at ``max_width``.
+    sorry-free body and passes the admission rule (degenerate propositions,
+    parent restatements, and — under ``strict`` — non-shrinking splits are
+    dropped); everything else is dropped. Accepted declarations are renamed
+    to ``<base>_aux<n>`` so they cannot collide with each other or with the
+    root theorem, deduplicated by proposition signature, and capped at
+    ``max_width``.
     """
     if not text:
         return []
-    match = _JSON_RE.search(text)
-    if match is None:
-        return []
-    try:
-        payload = json.loads(match.group(0))
-    except json.JSONDecodeError:
-        return []
-    raw = payload.get("lemmas") if isinstance(payload, dict) else None
-    if not isinstance(raw, list):
+    raw = _extract_json_lemmas(text)
+    if raw is None:
         return []
 
     base = sanitize_name(base_name)
@@ -93,7 +158,7 @@ def parse_lemma_reply(
         if not is_complete_declaration(candidate):
             continue
         key = signature_key(candidate)
-        if key is None or key in seen:
+        if not _admitted(key, seen, parent_key=parent_key, strict=strict):
             continue
         renamed = rename_declaration(candidate, f"{base}_aux{len(out) + 1}")
         if renamed is None:
@@ -133,16 +198,23 @@ def _trim_trailing_prose(candidate: str) -> str:
     return "\n".join(kept).rstrip()
 
 
-def parse_lemma_plan(text: str, *, base_name: str, max_width: int) -> list[str]:
+def parse_lemma_plan(
+    text: str,
+    *,
+    base_name: str,
+    max_width: int,
+    parent_key: str | None = None,
+    strict: bool = False,
+) -> list[str]:
     """Extract auxiliary lemmas from a Lean-native planner completion.
 
     The planning prompt ends with the head of the first lemma, so the reply is
     a raw file continuation: zero or more complete ``theorem``/``lemma``
     declarations, possibly interleaved with comments or prose. Blocks sliced
     at declaration keywords are admitted only if they pass the same
-    completeness/sorry/signature checks as the JSON path, then renamed,
-    deduplicated by proposition, and capped at ``max_width``. The kernel
-    remains the real judge of whatever survives.
+    completeness/sorry/signature/admission checks as the JSON path, then
+    renamed, deduplicated by proposition, and capped at ``max_width``. The
+    kernel remains the real judge of whatever survives.
     """
     if not text:
         return []
@@ -156,7 +228,7 @@ def parse_lemma_plan(text: str, *, base_name: str, max_width: int) -> list[str]:
         if not is_complete_declaration(candidate):
             continue
         key = signature_key(candidate)
-        if key is None or key in seen:
+        if not _admitted(key, seen, parent_key=parent_key, strict=strict):
             continue
         renamed = rename_declaration(candidate, f"{base}_aux{len(out) + 1}")
         if renamed is None:
@@ -201,7 +273,16 @@ class LemmaProposer:
         self.last_tokens = 0
         self.last_draws = 0
 
-    def propose(self, root_statement: str, theorem_name: str = "") -> list[str]:
+    def propose(
+        self,
+        root_statement: str,
+        theorem_name: str = "",
+        *,
+        width: int | None = None,
+        goal_context: str = "",
+        parent_key: str | None = None,
+        strict: bool = False,
+    ) -> list[str]:
         """Return validated, renamed auxiliary declarations (possibly none).
 
         The prompt is a Lean file ending with the head of the first auxiliary
@@ -209,19 +290,28 @@ class LemmaProposer:
         reply is still understood if the model produces one anyway. Up to
         ``tries`` draws are made, stopping at the first that parses to at
         least one lemma; ``last_tokens``/``last_draws`` account every draw.
+
+        ``width`` overrides ``max_width`` for this call (the harness decays
+        width with depth); ``goal_context`` is pre-formatted ``--`` comment
+        lines (ancestor chain, proved siblings) that make a deep split
+        informed; ``parent_key``/``strict`` drive the admission rule for
+        shrinking splits.
         """
         base = sanitize_name(
             theorem_name or declaration_name(root_statement) or "thm"
         )
+        max_width = width if width is not None else self.max_width
+        max_width = max(2, min(max_width, self.max_width))
         goal_lines = "\n".join(
             "--   " + line for line in root_statement.strip().splitlines()
         )
         first_head = f"theorem {base}_aux1 :"
         prompt = _DECOMPOSE_PROMPT.replace("{goal_lines}", goal_lines)
         prompt = prompt.replace(
-            "{min_width}", str(min(self.min_width, self.max_width))
+            "{min_width}", str(min(self.min_width, max_width))
         )
-        prompt = prompt.replace("{max_width}", str(self.max_width))
+        prompt = prompt.replace("{max_width}", str(max_width))
+        prompt = prompt.replace("{context_lines}", goal_context)
         prompt = prompt.replace("{first_head}", first_head)
         self.last_tokens = 0
         self.last_draws = 0
@@ -230,13 +320,24 @@ class LemmaProposer:
             result = self.engine.infer(prompt, budget=self.budget)
             self.last_tokens += result.stats.total_tokens
             self.last_draws += 1
-            lemmas = parse_lemma_reply(
-                result.text, base_name=base, max_width=self.max_width
-            )
-            if not lemmas:
+            if _extract_json_lemmas(result.text) is not None:
+                # A JSON reply is authoritative: if admission refused every
+                # lemma in it, that is the answer for this draw — the text
+                # must not be re-parsed as a Lean file continuation.
+                lemmas = parse_lemma_reply(
+                    result.text,
+                    base_name=base,
+                    max_width=max_width,
+                    parent_key=parent_key,
+                    strict=strict,
+                )
+            else:
                 lemmas = parse_lemma_plan(
-                    first_head + result.text, base_name=base,
-                    max_width=self.max_width,
+                    first_head + result.text,
+                    base_name=base,
+                    max_width=max_width,
+                    parent_key=parent_key,
+                    strict=strict,
                 )
             if lemmas:
                 break

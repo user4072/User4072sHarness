@@ -185,7 +185,9 @@ def test_feedback_accumulates_across_reopened_pass():
     # c1 fails 2 samples, replans (depth budget 2), reopens, and samples
     # again: those are c1's 3rd+ samples, so they carry the digest of the
     # earlier rejections — the accumulation is per node, not per call.
-    fresh = "theorem nested_helper : forall n : Nat, 0 + n = n := by\n  simp"
+    # The grandchild must be strictly smaller than its parent (H6 admission):
+    # ``n = n`` shrinks ``n + 0 = n``.
+    fresh = "theorem nested_helper : forall n : Nat, n = n := by\n  rfl"
     second = '{"lemmas": %s}' % json.dumps([fresh])
     engine = RouterEngine(
         [PLAN_REPLY, second],
