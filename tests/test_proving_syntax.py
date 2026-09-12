@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from ach.proving.syntax import (
+    alpha_normalize,
     body_after_by,
     declaration_name,
     is_complete_declaration,
@@ -112,3 +113,105 @@ def test_join_declarations():
 )
 def test_sorry_body_rejected(text):
     assert not is_complete_declaration(text)
+
+
+# ---------------------------------------------------------------------------
+# α-normalization: the v19 H4 fix (Section 9.2)
+#
+# Cross-source restatements rename binders and hypotheses; keys that keep
+# those names never collide. These tests pin the behaviors that make
+# restatements collide and keep different mathematics apart.
+# ---------------------------------------------------------------------------
+
+
+def test_signature_key_cross_source_restatement():
+    a = (
+        "theorem mathd_algebra_126 (a b : ℝ) (h₀ : a * b = 6) (h₁ : a + b = 5) :"
+        " (a + b)^2 = 25 := by sorry"
+    )
+    b = (
+        "theorem formal_restatement (x y : ℝ) (h1 : x * y = 6) (h2 : x + y = 5) :"
+        " (x + y)^2 = 25 := by sorry"
+    )
+    assert signature_key(a) == signature_key(b)
+
+
+def test_signature_key_numbers_are_verbatim():
+    a = "theorem foo (a b : ℝ) (h₀ : a * b = 6) : a + b = 5 := by sorry"
+    b = "theorem foo (a b : ℝ) (h₀ : a * b = 7) : a + b = 5 := by sorry"
+    assert signature_key(a) != signature_key(b)
+
+
+def test_signature_key_quantifier_binder_renamed():
+    a = "theorem foo : forall n : Nat, n + 0 = n := by sorry"
+    b = "theorem bar : forall k : Nat, k + 0 = k := by sorry"
+    assert signature_key(a) == signature_key(b)
+
+
+def test_signature_key_quantifier_types_verbatim():
+    a = "theorem foo : forall n : Nat, n + 0 = n := by sorry"
+    b = "theorem foo : forall n : Int, n + 0 = n := by sorry"
+    assert signature_key(a) != signature_key(b)
+
+
+def test_signature_key_hypothesis_order_matters():
+    a = "theorem t (a b : ℝ) (h₀ : a ≤ b) (h₁ : b ≤ a) : a = b := by sorry"
+    c = "theorem t (a b : ℝ) (h₀ : b ≤ a) (h₁ : a ≤ b) : a = b := by sorry"
+    assert signature_key(a) != signature_key(c)
+
+
+def test_signature_key_implicit_binders():
+    a = "theorem t {n : ℕ} : n > 0 := by sorry"
+    b = "theorem t {m : ℕ} : m > 0 := by sorry"
+    assert signature_key(a) == signature_key(b)
+
+
+def test_signature_key_instance_binders():
+    a = "theorem t [CommRing R] (a : R) : a * 1 = a := by sorry"
+    b = "theorem t [CommRing S] (b : S) : b * 1 = b := by sorry"
+    assert signature_key(a) == signature_key(b)
+
+
+def test_alpha_normalize_binder_order():
+    head = "theorem  (a b : ℝ) (h₀ : a * b = 6) : a + b = 5"
+    assert alpha_normalize(head) == (
+        "theorem  (v0 v1 : ℝ) (v2 : v0 * v1 = 6) : v0 + v1 = 5"
+    )
+
+
+def test_alpha_normalize_sugar_stops_binder_collection():
+    a = "theorem  (p : ℕ → Prop) : ∀ n ≥ 1, p n"
+    b = "theorem  (q : ℕ → Prop) : ∀ k ≥ 1, q k"
+    assert alpha_normalize(a) == alpha_normalize(b)
+    # The sugar operand itself stays verbatim: different bounds, different keys.
+    assert alpha_normalize(a) != alpha_normalize("theorem  (p : ℕ → Prop) : ∀ n ≥ 2, p n")
+
+
+def test_alpha_normalize_sugar_reference_not_bound():
+    a = "theorem  (s : Set ℝ) : ∀ x ∈ s, x = x"
+    b = "theorem  (t : Set ℝ) : ∀ y ∈ t, y = y"
+    assert alpha_normalize(a) == alpha_normalize(b)
+
+
+def test_alpha_normalize_fun_binder():
+    a = "theorem  : (fun (x : ℝ) => x) 1 = 1"
+    b = "theorem  : (fun (y : ℝ) => y) 1 = 1"
+    assert alpha_normalize(a) == alpha_normalize(b)
+
+
+def test_alpha_normalize_factorial_sugar():
+    # ``!`` is not an identifier character: ``n!`` keeps the bound occurrence.
+    a = "theorem  (n : ℕ) : n! > 0"
+    b = "theorem  (k : ℕ) : k! > 0"
+    assert alpha_normalize(a) == alpha_normalize(b)
+    assert "v0!" in alpha_normalize(a)
+
+
+def test_alpha_normalize_falls_back_on_uncertain_heads():
+    weird = "theorem  ((unclosed : ℝ : P"
+    assert alpha_normalize(weird) == weird
+
+
+def test_alpha_normalize_no_binders_unchanged():
+    head = "theorem  : 1 = 1"
+    assert alpha_normalize(head) == head
