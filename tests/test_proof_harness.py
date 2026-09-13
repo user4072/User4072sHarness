@@ -421,6 +421,113 @@ def test_max_depth_zero_disables_structure():
     assert record["structure"] == "sampling"
 
 
+def test_adaptive_depth_proves_deeper_than_any_fixed_cap():
+    """``max_depth=None``: depth adapts until a trivial state stops it.
+
+    The strictly-smaller rule (word count of the alpha-normalized key)
+    makes each replan a descent — 11 -> 7 -> 5 words here — so with no
+    fixed cap the chain runs until the trivial ``1 = 1`` proves. The same
+    scripted run under the v20 fixed cap of 2 is cut at depth 2 and dies.
+    """
+    shrink_7 = "theorem aux_3 : 1 + 1 = 2 := by rfl"          # 7-word key
+    shrink_5 = "theorem aux_4 : 1 = 1 := by rfl"              # 5-word key
+    plans = [
+        '{"lemmas": %s}' % json.dumps([L1]),                 # 11-word child
+        '{"lemmas": %s}' % json.dumps([shrink_7]),
+        '{"lemmas": %s}' % json.dumps([shrink_5]),
+    ]
+    completions = [
+        "bad", "bad2",          # root flat window (K=2)
+        "fa",                   # root.c1 fails, earns its replan
+        "fb",                   # root.c1.c1 fails, earns its replan
+        "\n  exact GOODMARK",   # root.c1.c1.c1: the trivial state proves
+        "\n  exact GOODMARK",   # root.c1.c1 assembles over its child
+        "\n  exact GOODMARK",   # root.c1 assembles
+        "\n  exact GOODMARK",   # root assembles
+    ]
+    engine = RouterEngine(plans, list(completions))
+    verifier = ScriptedVerifier(lambda code: "GOODMARK" in code)
+    record = _harness(engine, verifier, max_depth=None, node_samples=1).solve(
+        context=CTX, statement=STMT, theorem_name="main_thm"
+    )
+    assert record["outcomes"]["D"] is True
+    assert record["structure"] == "decomposition"
+    assert record["plan_calls"] == 3
+    assert record["samples"] == 8
+    assert record["budget_spent"] == pytest.approx(11.0)  # 8 samples + 3 plans
+    depths = {n["id"]: n["depth"] for n in record["dag"]["nodes"]}
+    assert depths == {
+        "root": 0,
+        "root.c1": 1,
+        "root.c1.c1": 2,
+        "root.c1.c1.c1": 3,  # deeper than any fixed v20 cap of 2
+    }
+    statuses = {n["id"]: n["status"] for n in record["dag"]["nodes"]}
+    assert set(statuses.values()) == {"PROVED"}
+
+    # The identical scripted run under the fixed cap of 2: root.c1.c1
+    # fails at depth 2 and may not replan, so the chain never reaches a
+    # trivial state and the theorem dies with it.
+    capped = _harness(
+        RouterEngine(plans, list(completions)),
+        ScriptedVerifier(lambda code: "GOODMARK" in code),
+        max_depth=2,
+        node_samples=1,
+    ).solve(context=CTX, statement=STMT, theorem_name="main_thm")
+    assert capped["outcomes"]["D"] is False
+    assert capped["plan_calls"] == 2  # the depth-2 replan never happens
+    capped_statuses = {n["id"]: n["status"] for n in capped["dag"]["nodes"]}
+    assert capped_statuses["root.c1.c1"] == "FAILED"
+
+
+def test_adaptive_depth_terminates_when_children_cannot_shrink():
+    """Adaptive is not unbounded: no fixed cap is ever consulted here.
+
+    The second planner call can only restate the failed child's size (11
+    words, ``n * 1 = n`` vs ``n + 0 = n``), and the strictly-smaller rule
+    refuses it at depth >= 1 — the chain stops on the descent measure.
+    """
+    same_size = (
+        "theorem aux_2 : forall n : Nat, n * 1 = n := by\n  exact Nat.mul_one n"
+    )
+    engine = RouterEngine(
+        ['{"lemmas": %s}' % json.dumps([L1]),
+         '{"lemmas": %s}' % json.dumps([same_size])],
+        ["bad", "bad2", "fa"],
+    )
+    verifier = ScriptedVerifier(lambda code: False)
+    record = _harness(engine, verifier, max_depth=None, node_samples=1).solve(
+        context=CTX, statement=STMT, theorem_name="main_thm"
+    )
+    assert record["outcomes"]["D"] is False
+    assert record["plan_calls"] == 2
+    assert record["samples"] == 3
+    ids = {n["id"] for n in record["dag"]["nodes"]}
+    assert ids == {"root", "root.c1"}
+
+
+def test_adaptive_depth_stops_when_budget_cannot_pay():
+    """The budget bounds adaptive depth before any depth counter could.
+
+    With budget 4: the flat window spends 2, the root split spends its
+    plan plus one child sample, and the depth-1 replan reserve (plan +
+    one child sample) cannot be paid — Section 17 refuses the layer.
+    """
+    engine = RouterEngine(
+        ['{"lemmas": %s}' % json.dumps([L1])],
+        ["bad", "bad2", "fa"],
+    )
+    verifier = ScriptedVerifier(lambda code: False)
+    record = _harness(
+        engine, verifier, max_depth=None, node_samples=1, total_budget=4.0
+    ).solve(context=CTX, statement=STMT, theorem_name="main_thm")
+    assert record["outcomes"]["D"] is False
+    assert record["plan_calls"] == 1
+    assert record["samples"] == 3
+    assert record["guards"] == ["decompose"]
+    assert record["states"]["guards"] == ["decompose:root.c1"]
+
+
 def test_skill_hit_skips_all_inference(tmp_path):
     library = LemmaLibrary(tmp_path / "lib.json")
     library.add(CTX, STMT, STMT + "\n  exact KNOWN")

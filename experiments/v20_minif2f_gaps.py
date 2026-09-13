@@ -26,6 +26,12 @@ three bridges from ``Adaptive_Cognitive_Harness.md`` that v19 left out:
                               ancestor chain and proved siblings shown to
                               the planner and children forced strictly
                               smaller than their parent.
+                              ``--adaptive-depth`` drops the fixed cap
+                              entirely: depth becomes adaptive, bounded only
+                              by the strictly-smaller rule, the shared budget,
+                              and (with ``--energy-allocator``) energy
+                              refusals — chains descend until a trivial
+                              (kernel-proved) state stops them.
 
 WARNING: v20 libraries are keyed by alpha-normalized proposition signatures
 (``ach.proving.syntax.signature_key`` renames bound variables to ``v0,
@@ -100,7 +106,7 @@ def render_report(
     premise_similarity: float,
     library_similarity: float,
     energy_allocator: bool,
-    max_depth: int,
+    max_depth: int | None,
     error_feedback: bool,
     library_on: bool,
 ) -> str:
@@ -124,8 +130,11 @@ def render_report(
         f"(overhead vs fixed {summary['sample_overhead_vs_fixed']:+.2f})",
         f"- avg tokens/theorem (D): {summary['avg_tokens_total']:.0f}",
         f"- avg energy E=C+U+R+S: {summary['avg_energy']}",
-        f"- depth cap: {max_depth} (gap #3 informed splits "
+        f"- depth cap: "
+        f"{'ADAPTIVE (none)' if max_depth is None else max_depth} "
+        "(gap #3 informed splits "
         "with strictly-smaller children)",
+        f"- deepest node reached: {counters.get('max_depth_reached', 0)}",
         f"- mechanisms: skill reuse "
         f"{'ON' if library_on else 'OFF (ablation)'}; error feedback "
         f"{'ON' if error_feedback else 'OFF (ablation)'}",
@@ -196,6 +205,14 @@ def main() -> int:
         "--max-depth", type=int, default=2,
         help="gap #3: 2 allows one informed replan of a failed child "
         "(v19 ran at 1)",
+    )
+    parser.add_argument(
+        "--adaptive-depth", dest="adaptive_depth",
+        action=argparse.BooleanOptionalAction, default=False,
+        help="gap #3: drop the fixed depth cap entirely — depth becomes "
+        "adaptive, bounded only by strictly-smaller children, the budget, "
+        "and (with --energy-allocator) energy refusals. Without the "
+        "allocator this arm is the greedy ablation.",
     )
     parser.add_argument("--budget", type=float, default=24.0)
     parser.add_argument(
@@ -269,10 +286,19 @@ def main() -> int:
         return 1
     if args.no_library:
         args.library = ""
+    harness_depth = None if args.adaptive_depth else args.max_depth
+    if args.adaptive_depth and not args.energy_allocator:
+        print(
+            "WARNING: --adaptive-depth without --energy-allocator runs the "
+            "greedy ablation — depth is bounded only by strictly-smaller "
+            "children and the budget, not by energy."
+        )
     print(
         f"{len(selected)} miniF2F theorems | K={args.k_direct} | node "
         f"samples {args.node_samples} | max_width {args.max_width} | "
-        f"max_depth {args.max_depth} | budget {args.budget} | "
+        f"max_depth "
+        f"{'ADAPTIVE' if harness_depth is None else harness_depth} | "
+        f"budget {args.budget} | "
         f"model={args.model} | num_predict {args.num_predict} | "
         f"num_ctx {args.num_ctx} | premise thr {args.premise_similarity} | "
         f"library thr {args.library_similarity} | allocator "
@@ -332,7 +358,7 @@ def main() -> int:
             k_direct=args.k_direct,
             node_samples=args.node_samples,
             max_width=args.max_width,
-            max_depth=args.max_depth,
+            max_depth=harness_depth,
             library=library,
             proposer=LemmaProposer(
                 planner_engine, max_width=args.max_width,
@@ -394,6 +420,12 @@ def main() -> int:
         counters["library_hits"] = (
             counters.get("library_hits", 0) + record.get("library_hits", 0)
         )
+        dag = record.get("dag")
+        if dag and dag.get("nodes"):
+            counters["max_depth_reached"] = max(
+                counters.get("max_depth_reached", 0),
+                max(n.get("depth", 0) for n in dag["nodes"]),
+            )
         counters["library_growth"] = growth
         stats = _allocator_stats(record.get("allocator"))
         if stats is not None:
@@ -532,7 +564,7 @@ def main() -> int:
         premise_similarity=args.premise_similarity,
         library_similarity=args.library_similarity,
         energy_allocator=args.energy_allocator,
-        max_depth=args.max_depth,
+        max_depth=harness_depth,
         error_feedback=args.error_feedback,
         library_on=bool(args.library),
     )

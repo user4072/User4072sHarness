@@ -12,6 +12,7 @@ Every numeric assertion here is hand-derived from the design formulas:
 
 from __future__ import annotations
 
+import json
 from dataclasses import FrozenInstanceError
 
 import pytest
@@ -19,6 +20,7 @@ import pytest
 from ach.proving.allocator import Decision, EnergyAllocator
 from tests.test_proof_harness import (
     CTX,
+    L1,
     PLAN_REPLY,
     STMT,
     RouterEngine,
@@ -306,3 +308,45 @@ def test_replay_stream_trains_allocator_without_decisions():
     assert record["allocator"]["node_p_hats"] == {
         "root": pytest.approx(3 / 7, abs=1e-4)
     }
+
+
+def test_allocator_refuses_deep_escalation_under_unbounded_depth():
+    """Adaptive depth is energy-bounded, not merely arithmetic-bounded.
+
+    Six primed successes keep the root split cheap: p-hat(root) = 8/14
+    saturates child_boost (min(1, 2*0.57) = 1), so the root decompose
+    margin is 1 + 1 + 9 - 0.7*24 = -5.8 and the first level is bought.
+    Both child samples then fail: p-hat(root.c1) falls to 8/16 = 0.5
+    while the credit halves to 12 (two nodes now), and the depth-1
+    replan margin turns positive — 1 + 1 + 7 - 0.7*12 = +0.6 — so the
+    allocator prunes exactly where no fixed cap exists.
+    """
+    engine = RouterEngine(
+        ['{"lemmas": %s}' % json.dumps([L1])],
+        ["bad", "bad2", "fa", "fb"],
+    )
+    verifier = ScriptedVerifier(lambda code: False)
+    alloc = EnergyAllocator()
+    for _ in range(6):
+        alloc.observe("earlier_task", True)
+    record = _harness(
+        engine, verifier, allocator=alloc, max_depth=None
+    ).solve(context=CTX, statement=STMT, theorem_name="main_thm")
+    decisions = record["allocator"]["decisions"]
+    assert [d["action"] for d in decisions] == [
+        "decompose", "sample", "sample", "prune",
+    ]
+    # The root split was cheap (saturated child_boost)...
+    assert decisions[0]["margins"]["decompose"] == pytest.approx(-5.8)
+    # ...and the depth-1 escalation was not (p-hat fell, credit halved).
+    assert decisions[-1]["node_id"] == "root.c1"
+    assert decisions[-1]["reason"] == "no_negative_margin"
+    assert decisions[-1]["margins"]["decompose"] == pytest.approx(0.6)
+    assert record["states"]["guards"] == ["energy_refused:root.c1"]
+    assert engine.planner_calls == 1
+    assert record["plan_calls"] == 1
+    assert record["samples"] == 4  # 2 flat + the 2-sample child window
+    assert record["structure"] == "decomposition"
+    assert record["outcomes"]["D"] is False
+    assert record["allocator"]["successes"] == 6  # primed, none live
+    assert record["allocator"]["failures"] == 4  # 2 direct + 2 child

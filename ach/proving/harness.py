@@ -6,7 +6,10 @@ The ProofHarness turns one theorem into a run of the multi-state DAG:
     direct sampling       k flat prover calls, kernel-gated as they arrive;
                           this stream defines baselines A/B/C exactly as v15
     decomposition         on failure the engine proposes auxiliary lemmas,
-                          each becoming a DAG node (Sections 21, 25, 32)
+                          each becoming a DAG node (Sections 21, 25, 32);
+                          ``max_depth=None`` makes depth adaptive: a chain
+                          descends until a trivial (kernel-proved) state,
+                          the shared budget, or an allocator refusal stops it
     frontier scheduling   ready nodes are proved shallowest-first under a
                           shared budget (Sections 17-18); a node that cannot
                           be paid for is pruned, not started (Section 27)
@@ -90,7 +93,7 @@ class ProofHarness:
         k_direct: int = 8,
         node_samples: int = 4,
         max_width: int = 4,
-        max_depth: int = 1,
+        max_depth: int | None = 1,
         library: LemmaLibrary | None = None,
         proposer: LemmaProposer | None = None,
         premise_similarity: float = 0.0,
@@ -105,7 +108,7 @@ class ProofHarness:
             raise ValueError("node_samples must be at least 1")
         if max_width < 2:
             raise ValueError("max_width must be at least 2")
-        if max_depth < 0:
+        if max_depth is not None and max_depth < 0:
             raise ValueError("max_depth must be non-negative")
         if not 0.0 <= premise_similarity <= 1.0:
             raise ValueError("premise_similarity must be in [0, 1]")
@@ -119,6 +122,10 @@ class ProofHarness:
         self.k_direct = k_direct
         self.node_samples = node_samples
         self.max_width = max_width
+        # None = adaptive depth (Section 20): no fixed cap. Termination is
+        # still guaranteed — chains strictly shrink at depth >= 1, the budget
+        # must cover each layer before it starts, and the allocator (when
+        # enabled) refuses positive-marginal-energy escalation.
         self.max_depth = max_depth
         self.proposer = proposer or LemmaProposer(engine, max_width=max_width)
         # Section 9.2 similarity interaction between proof nodes: proved
@@ -394,7 +401,9 @@ class ProofHarness:
         if self._try_node_skill(dag, node, context, record, state, pool):
             return
         self._prove_directly(dag, node, context, record, state, pool)
-        if node.status is not NodeStatus.FAILED or node.depth >= self.max_depth:
+        if node.status is not NodeStatus.FAILED or (
+            self.max_depth is not None and node.depth >= self.max_depth
+        ):
             return
         # Replan once per level: the failed goal becomes a parent of smaller
         # goals; if they resolve, the node reopens for an assembly pass.
@@ -470,7 +479,7 @@ class ProofHarness:
         """
         sm: ProofStateMachine = state["sm"]
         node_id = node.id
-        if node.depth >= self.max_depth:
+        if self.max_depth is not None and node.depth >= self.max_depth:
             return None
         if self.allocator is not None:
             decision = self.allocator.decide(
