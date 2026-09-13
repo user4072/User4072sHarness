@@ -771,6 +771,7 @@ class ProofHarness:
                 context=context,
                 statement=node.statement,
                 limit=self.max_extra_premises - len(extras),
+                threshold=self.library_similarity,
             ):
                 extras.append(entry["proof_text"])
                 lib_hits += 1
