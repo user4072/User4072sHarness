@@ -32,6 +32,7 @@ from typing import Any
 from ach.core.energy import energy
 from ach.inference.base import InferenceEngine
 from ach.inference.lean_repl import LeanReplVerifier
+from ach.proving.allocator import EnergyAllocator
 from ach.proving.dag import NodeStatus, ProofDAG, ProofNode
 from ach.proving.decomposer import LemmaProposer
 from ach.proving.library import LemmaLibrary
@@ -96,6 +97,7 @@ class ProofHarness:
         max_extra_premises: int = 2,
         library_similarity: float = 0.0,
         error_feedback: bool = False,
+        allocator: EnergyAllocator | None = None,
     ):
         if k_direct < 1:
             raise ValueError("k_direct must be at least 1")
@@ -137,6 +139,14 @@ class ProofHarness:
         # stream invariant is preserved. Prompt tokens are charged by the
         # engine (prompt_eval + eval), so the digest is never free.
         self.error_feedback = error_feedback
+        # Gap #2: Section 19 as the controller. When set, every structural
+        # purchase — a planning call, another node sample — must show a
+        # negative marginal energy against the allocator's running success
+        # estimate, or it is refused before it starts. ``value`` should equal
+        # ``total_budget`` for a budget-equivalent valuation (the allocator's
+        # own default matches this harness's default). None preserves the
+        # v19 fixed policy exactly.
+        self.allocator = allocator
 
     # -- public API -------------------------------------------------------
 
@@ -161,6 +171,8 @@ class ProofHarness:
         """
         pool = Budget(total=self.total_budget)
         sm = ProofStateMachine()
+        if self.allocator is not None:
+            self.allocator.begin_theorem(task_id)
         # Proposition signature -> node id, so a re-proposed lemma links to
         # the node that already owns it (Section 26 merge) instead of being
         # sampled twice. Root included: a lemma restating the goal is dropped.
@@ -203,6 +215,7 @@ class ProofHarness:
             "states": sm.report(),
             "energy_terms": None,
             "energy": None,
+            "allocator": None,
         }
 
         if self._try_skill(state, record, pool, context, statement):
@@ -306,6 +319,12 @@ class ProofHarness:
                 completion, tokens = self._sample(prompt)
                 state["tokens"] += tokens
                 verified = self.verifier.check(statement + completion).verified
+            if self.allocator is not None:
+                # Observation only, never gating: the direct phase defines
+                # the paired A/B/C stream and must stay identical with or
+                # without an allocator. Replay outcomes count exactly as
+                # live ones did.
+                self.allocator.observe("root", verified)
             state["samples"] += 1
             samples.append({"verified": verified, "text": completion})
             if verified:
@@ -451,6 +470,19 @@ class ProofHarness:
         node_id = node.id
         if node.depth >= self.max_depth:
             return None
+        if self.allocator is not None:
+            decision = self.allocator.decide(
+                can_decompose=True,
+                node_id=node_id,
+                width=max(2, self.max_width - node.depth),
+                samples_per_child=self.node_samples,
+                node_count=len(dag.nodes),
+                budget_left=pool.remaining,
+            )
+            if decision.action != "decompose":
+                # Refused structure is counted, never started (Section 17).
+                sm.guard("energy_refused", node_id)
+                return None
         # The whole layer must be affordable before any of it starts
         # (Section 17: never begin structure the budget cannot finish).
         reserve = self.plan_cost + self.node_samples * self.sample_cost
@@ -629,6 +661,21 @@ class ProofHarness:
         # is never part of check_code, so verification is untouched.
         node_errors = state["node_errors"].setdefault(node.id, [])
         for _ in range(self.node_samples):
+            if self.allocator is not None:
+                decision = self.allocator.decide(
+                    can_sample=True,
+                    node_id=node.id,
+                    node_count=len(dag.nodes),
+                    budget_left=pool.remaining,
+                    samples_spent=node.samples_spent,
+                    max_samples=self.node_samples,
+                )
+                if decision.action != "sample":
+                    # The window stops while budget remains: another sample's
+                    # marginal energy is positive, so the node fails honestly
+                    # instead of draining the pool.
+                    node.status = NodeStatus.FAILED
+                    return
             if not self._charge(
                 pool, self.sample_cost, record, state, tag="node_sample"
             ):
@@ -647,6 +694,11 @@ class ProofHarness:
                 [*extras, *deps, node.statement + completion]
             )
             check = self.verifier.check(check_code)
+            if self.allocator is not None:
+                # Every structural kernel verdict trains the estimate —
+                # successes included. The free verbatim-body check above
+                # prices no sample and is deliberately not observed.
+                self.allocator.observe(node.id, check.verified)
             if check.verified:
                 node.status = NodeStatus.PROVED
                 node.proof_text = check_code
@@ -792,6 +844,9 @@ class ProofHarness:
                         terms["structure"],
                     ),
                     4,
+                ),
+                "allocator": (
+                    self.allocator.report() if self.allocator is not None else None
                 ),
                 "states": sm.report(),
             }

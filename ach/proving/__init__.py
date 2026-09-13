@@ -8,6 +8,7 @@ Sections 7, 21, 32, 33) in the one domain where every structural decision has
 a ground-truth verifier: the kernel.
 """
 
+from ach.proving.allocator import Decision, EnergyAllocator
 from ach.proving.dag import NodeStatus, ProofDAG, ProofNode
 from ach.proving.decomposer import LemmaProposer, parse_lemma_plan, parse_lemma_reply
 from ach.proving.harness import ProofHarness
@@ -27,6 +28,8 @@ from ach.proving.syntax import (
 )
 
 __all__ = [
+    "Decision",
+    "EnergyAllocator",
     "LemmaLibrary",
     "LemmaProposer",
     "NodeStatus",
