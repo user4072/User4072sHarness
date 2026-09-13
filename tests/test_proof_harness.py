@@ -343,6 +343,47 @@ def test_select_extras_similarity_offering():
     assert harness._select_extras(dag, proved, CTX) == ([], 0)
 
 
+def test_premise_channel_offers_are_counted():
+    # § 9.2 telemetry: with the channel on, a proved sibling's block is
+    # offered to a similar open goal and every offer is counted, so an
+    # ablation can tell a silent channel from a useless one.
+    l1 = "theorem aux_1 : forall n : Nat, n + 0 = n := by\n  exact Nat.add_zero"
+    l2 = "theorem aux_2 : forall m : Nat, m * 1 = m := by\n  exact Nat.mul_one"
+    plan = json.dumps({"lemmas": [l1, l2]})
+
+    def run(threshold: float) -> dict:
+        engine = RouterEngine(
+            [plan],
+            [
+                "bad",
+                "bad2",
+                "\n  exact GOODMARK",  # child c1
+                "\n  exact GOODMARK",  # child c2
+                "\n  exact GOODMARK",  # root assembly
+            ],
+        )
+        verifier = ScriptedVerifier(lambda code: "GOODMARK" in code)
+        return _harness(engine, verifier, premise_similarity=threshold).solve(
+            context=CTX, statement=STMT
+        )
+
+    record = run(0.3)
+    assert record["outcomes"]["D"] is True
+    # c1's kernel-verified block is offered once (c2's verbatim window) —
+    # and the offer itself verifies c2 against its tactic body, so c2
+    # costs zero samples. The root's assembly sees only its deps
+    # (children are excluded as premises), so it offers nothing.
+    assert record["premise_offers"] == 1
+    nodes = {n["id"]: n for n in record["dag"]["nodes"]}
+    assert nodes["root.c2"]["samples_spent"] == 0
+    assert record["samples"] == 4  # 2 direct + c1 + root assembly
+    # Channel off: c2 needs its own sample, so the run costs one more.
+    baseline = run(0.0)
+    assert baseline["premise_offers"] == 0
+    assert baseline["outcomes"]["D"] is True
+    assert baseline["samples"] == 5
+
+
 def test_planner_garbage_costs_one_call_and_stops():
     engine = RouterEngine(["not json at all"], [])
     verifier = ScriptedVerifier(lambda code: False)

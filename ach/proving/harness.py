@@ -182,6 +182,7 @@ class ProofHarness:
             "plan_calls": 0,
             "guards": [],
             "library_hits": 0,
+            "premise_offers": 0,
             "samples": 0,
             "merges": 0,
             "skill_reuses": 0,
@@ -200,6 +201,7 @@ class ProofHarness:
             "outcomes": {"A": False, "B": False, "C": False, "D": False},
             "skill_hit": False,
             "library_hits": 0,
+            "premise_offers": 0,
             "skill_reuses": 0,
             "skill_sources": [],
             "feedback_uses": 0,
@@ -635,6 +637,9 @@ class ProofHarness:
         # to land.
         if body_after_by(node.statement):
             blocks, _hits = self._select_extras(dag, node, context)
+            # § 9.2 telemetry: every within-DAG premise offer is counted so
+            # an ablation can tell a silent channel from a useless one.
+            state["premise_offers"] += max(0, len(blocks) - _hits)
             blocks = [*blocks, *dag.dep_proofs(node)]
             code = join_declarations([*blocks, node.statement])
             if self.verifier.check(code).verified:
@@ -650,6 +655,7 @@ class ProofHarness:
         extras, lib_hits = self._select_extras(dag, node, context)
         if lib_hits:
             state["library_hits"] += lib_hits
+        state["premise_offers"] += max(0, len(extras) - lib_hits)
         if deps or extras:
             sm.begin_compose(node_id=node.id, premises=len(deps) + len(extras))
         # The completer must see the proved lemmas it may reference: they are
@@ -827,6 +833,7 @@ class ProofHarness:
                 "plan_calls": state["plan_calls"],
                 "merges": state["merges"],
                 "library_hits": state["library_hits"],
+                "premise_offers": state["premise_offers"],
                 "skill_reuses": state["skill_reuses"],
                 "skill_sources": list(state["skill_sources"]),
                 "feedback_uses": state["feedback_uses"],
