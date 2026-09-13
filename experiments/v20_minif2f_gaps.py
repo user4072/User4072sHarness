@@ -84,12 +84,19 @@ def _allocator_stats(alloc_report: object) -> dict[str, object] | None:
             1
             for d in decisions
             if d["action"] == "prune"
-            and "decompose" in d["margins"]
+            and (
+                "decompose" in d["margins"]
+                or "decompose" in d.get("excluded_budget", [])
+            )
         ),
         "refused_sample": sum(
             1
             for d in decisions
-            if d["action"] == "prune" and "sample" in d["margins"]
+            if d["action"] == "prune"
+            and (
+                "sample" in d["margins"]
+                or "sample" in d.get("excluded_budget", [])
+            )
         ),
         "successes": alloc_report.get("successes", 0),
         "failures": alloc_report.get("failures", 0),

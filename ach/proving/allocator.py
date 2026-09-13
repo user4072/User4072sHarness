@@ -22,12 +22,22 @@ Marginal energies at the two decision points (greedy, one step):
     sample     one more prover call on a node
                dE = alpha*sample_cost - p_hat(node) * credit
 
-    decompose  one planning call + width child windows + 1 assembly sample
-               dE = alpha*plan_cost + gamma*1
-                    + alpha*sample_cost * (width*samples_per_child + 1)
-                    + delta*width
-                    - p_d * credit
-               p_d = min(1, child_boost*p_hat)^width * assembly_p
+    decompose  one planning call, then width child windows and one
+               assembly window, each of samples_per_child samples that
+               stop at the first kernel success. With
+               q = min(1, child_boost * p_hat) as a child's per-sample
+               success:
+                 window success  per_child = 1 - (1 - q) ** spc
+                 expected spend  E = per_child / q   (q -> 0 is spc,
+                                  q -> 1 is 1: worst case to best case)
+                 package success p_d = per_child ** width * assembly_p
+               dE = alpha*plan_cost + gamma
+                    + alpha*sample_cost * (width + per_child ** width) * E
+                    + delta*width - p_d * credit
+               The width child windows always run; the assembly window
+               runs only when every child proved (probability
+               per_child ** width), which is why it is weighted by that
+               factor in both the spend and p_d.
 
     credit     beta * value / max(1, node_count): proving one node resolves
                1/node_count of the theorem's unresolved uncertainty, and a
@@ -39,9 +49,14 @@ Honest limitations, by design:
 - The two decision points are separate; the allocator never compares
   "sample" against "decompose" head-to-head because the harness reaches
   them in a fixed order (structure only after the flat window failed).
-- ``p_d`` prices only the all-children-prove outcome; children that prove
-  before the package fails still consolidate into the lemma library, which
-  is unpriced upside. Decomposition is thus if anything *under*-valued.
+- The package is priced at its *expected* spend: windows stop at their
+  first kernel success and the assembly window runs only when every
+  child proved. Merges (a proposal restating an existing node links
+  without sampling) and skill hits (a subgoal answered from the library)
+  spend less than the priced package, so decomposition is if anything
+  *under*-valued. Affordability is the minimal live purchase (the plan
+  call plus one child sample); the harness's own reserve may still
+  refuse a layer it cannot start.
 - The root's p-hat carries the direct phase's failures (observation only,
   never gating — the paired A/B/C stream must stay identical), so early
   hard theorems see a pessimistic root and structure is refused. That
@@ -189,8 +204,11 @@ class EnergyAllocator:
     ) -> Decision:
         """Pick the action with the most negative marginal energy.
 
-        Only actions the pool can still pay for are considered (the harness
-        re-checks affordability when charging — this is policy, not
+        Only actions whose upfront purchase the pool can cover are
+        considered: one sample for "sample", the planning call plus one
+        child sample for "decompose" (the harness charges child samples
+        incrementally behind their own decide gates, and re-checks that a
+        layer can start before charging the plan — this is policy, not
         bookkeeping). ``samples_spent``/``max_samples`` are context for the
         log, not a window: the harness bounds each window itself, and a
         reopened node's accumulated ``node_failures`` already make repeat
@@ -211,7 +229,7 @@ class EnergyAllocator:
         credit = self.beta * self.value / max(1, node_count)
         margins: dict[str, float] = {"prune": 0.0}
         considered: list[tuple[str, float]] = []
-        excluded_for_budget = False
+        excluded: list[str] = []
 
         if can_sample:
             if budget_left + 1e-9 >= self.sample_cost:
@@ -219,26 +237,46 @@ class EnergyAllocator:
                 margins["sample"] = margin
                 considered.append(("sample", margin))
             else:
-                excluded_for_budget = True
+                excluded.append("sample")
         if can_decompose:
-            package = self.plan_cost + (width * samples_per_child + 1) * self.sample_cost
-            if budget_left + 1e-9 >= package:
-                p_d = min(1.0, self.child_boost * p) ** width * self.assembly_p
+            # Affordability is the minimal live package — the plan call
+            # plus one child sample. The harness charges the plan
+            # immediately and then buys child samples one at a time, each
+            # behind its own decide(can_sample=True) gate, so pricing the
+            # whole layer up front here would silently refuse structure
+            # the incremental mechanics can actually buy.
+            upfront = self.plan_cost + self.sample_cost
+            if budget_left + 1e-9 >= upfront:
+                # Expected-value pricing: every window stops at its first
+                # kernel success, so with q = min(1, child_boost * p) as
+                # a child's per-sample success,
+                #   per_child = 1 - (1 - q) ** spc   window success
+                #   E         = per_child / q        expected samples
+                # (q -> 0 is spc, q -> 1 is 1). The width child windows
+                # always run; the assembly window runs only when every
+                # child proved, so it is weighted by per_child ** width
+                # in the spend and in p_d.
+                q = min(1.0, self.child_boost * p)
+                fail = (1.0 - q) ** samples_per_child
+                per_child = 1.0 - fail
+                expected_window = per_child / q
+                package = (width + per_child ** width) * expected_window
+                p_d = per_child ** width * self.assembly_p
                 margin = (
                     self.alpha * self.plan_cost
                     + self.gamma
-                    + self.alpha * self.sample_cost * (width * samples_per_child + 1)
+                    + self.alpha * self.sample_cost * package
                     + self.delta * width
                     - p_d * credit
                 )
                 margins["decompose"] = margin
                 considered.append(("decompose", margin))
             else:
-                excluded_for_budget = True
+                excluded.append("decompose")
 
         if not considered:
             action = "prune"
-            reason = "budget" if excluded_for_budget else "no_action"
+            reason = "budget" if excluded else "no_action"
         else:
             best_action, best_margin = min(considered, key=lambda item: item[1])
             if best_margin < 0.0:
@@ -255,6 +293,7 @@ class EnergyAllocator:
             "p_hat": round(p, 4),
             "margins": {name: round(v, 4) for name, v in margins.items()},
             "reason": reason,
+            "excluded_budget": excluded,
             "node_count": node_count,
             "budget_left": round(budget_left, 3) if math.isfinite(budget_left) else None,
         }

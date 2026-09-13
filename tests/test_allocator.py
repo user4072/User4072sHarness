@@ -6,13 +6,17 @@ Every numeric assertion here is hand-derived from the design formulas:
                    / (prior_a + prior_b + successes + failures + local_failures)
     credit(n)    = beta * value / max(1, n)
     dE_sample    = alpha*sample_cost - p_hat * credit
-    dE_decompose = alpha*plan_cost + gamma + alpha*sample_cost*(w*spc + 1)
-                   + delta*w - min(1, child_boost*p_hat)^w * assembly_p * credit
+    q            = min(1, child_boost * p_hat)   a child's per-sample success
+    per_child    = 1 - (1 - q) ** spc           window success
+    E            = per_child / q                expected window spend
+                   (q -> 0 is spc, q -> 1 is 1)
+    dE_decompose = alpha*plan_cost + gamma
+                   + alpha*sample_cost * (width + per_child ** width) * E
+                   + delta*width - per_child ** width * assembly_p * credit
 """
 
 from __future__ import annotations
 
-import json
 from dataclasses import FrozenInstanceError
 
 import pytest
@@ -20,7 +24,6 @@ import pytest
 from ach.proving.allocator import Decision, EnergyAllocator
 from tests.test_proof_harness import (
     CTX,
-    L1,
     PLAN_REPLY,
     STMT,
     RouterEngine,
@@ -77,19 +80,25 @@ def test_failed_then_succeeded_node_keeps_local_penalty():
 
 
 def test_midrun_decompose_margin_matches_design():
-    # The design's worked example: p-hat 0.5, width 2, 4 samples per child
-    # -> cost 1+1+9 against 0.7*24 credit: dE = 11 - 16.8 = -5.8.
+    # The design's worked example: p-hat 0.5 saturates child_boost (q = 1),
+    # so every window is expected to cost one sample and succeed. The
+    # package (width 2 children + assembly) spends 3 expected samples plus
+    # the plan call against 0.7*24 credit: dE = 5 - 16.8 = -11.8.
     alloc = EnergyAllocator()
     d = alloc.decide(can_decompose=True, width=2, samples_per_child=4, node_count=1)
     assert d.action == "decompose"
-    assert d.margins["decompose"] == pytest.approx(-5.8)
+    assert d.margins["decompose"] == pytest.approx(-11.8)
     assert d.margins["prune"] == 0.0
     assert d.reason == "negative_margin"
 
 
 def test_early_hard_theorem_refuses_structure():
-    # Eight root failures: p-hat = 2/20 = 0.1, so p_d = 0.2^2 * 0.7 = 0.028
-    # and dE = 11 - 0.028*24: structure is not worth buying yet.
+    # Eight root failures: p-hat = 2/20 = 0.1, so q = 0.2. A 4-sample child
+    # window succeeds with probability 1 - 0.8**4 = 0.5904 and is expected
+    # to cost 0.5904 / 0.2 = 2.952 samples. The package spends
+    # (2 + 0.5904**2) * 2.952 = 6.933 expected samples plus the plan call
+    # against 0.5904**2 * 0.7 * 24 = 5.856 credit: structure is not worth
+    # buying yet.
     alloc = EnergyAllocator()
     for _ in range(8):
         alloc.observe("root", False)
@@ -98,7 +107,9 @@ def test_early_hard_theorem_refuses_structure():
     )
     assert d.action == "prune"
     assert d.reason == "no_negative_margin"
-    assert d.margins["decompose"] == pytest.approx(11 - 0.028 * 24)
+    assert d.margins["decompose"] == pytest.approx(
+        1 + 1 + (2 + 0.5904 ** 2) * 2.952 - (0.5904 ** 2 * 0.7) * 24
+    )
 
 
 def test_sample_margin_threshold_and_boundary():
@@ -117,8 +128,9 @@ def test_sample_margin_threshold_and_boundary():
 
 def test_budget_excludes_unaffordable_actions():
     alloc = EnergyAllocator()
-    # Sample costs 1, decompose package costs 1 + (2*4 + 1) = 10; neither
-    # fits in a pool with 0.5 left, so only the null action remains.
+    # A sample costs 1 and the decompose upfront purchase is the plan call
+    # plus one child sample (2); neither fits in a pool with 0.5 left, so
+    # only the null action remains.
     d = alloc.decide(
         can_sample=True,
         can_decompose=True,
@@ -130,6 +142,10 @@ def test_budget_excludes_unaffordable_actions():
     assert d.action == "prune"
     assert d.reason == "budget"
     assert d.margins == {"prune": 0.0}
+    # Offered-but-unaffordable actions are named in the log entry, so a
+    # budget refusal is attributable instead of silent.
+    entry = alloc.report()["decisions"][0]
+    assert entry["excluded_budget"] == ["sample", "decompose"]
 
 
 def test_no_actions_offered_is_prune():
@@ -230,9 +246,12 @@ def test_harness_without_allocator_reports_none():
 
 
 def test_allocator_refuses_planner_on_hard_start():
-    # Fresh allocator, two flat failures: p-hat(root) = 2/8 = 0.25, so the
-    # root decompose margin is 1 + 1 + 9 - (0.5^4 * 0.7) * 24 = +9.95 —
-    # the planner is never even consulted.
+    # Fresh allocator, two flat failures: p-hat(root) = 2/8 = 0.25, so
+    # q = 0.5. A 2-sample child window succeeds with probability 0.75 and
+    # costs 1.5 expected samples; the package spends
+    # (4 + 0.75**4) * 1.5 = 6.475 plus the plan call against
+    # 0.75**4 * 0.7 * 24 = 5.316 credit, so the root decompose margin is
+    # +3.159 — the planner is never even consulted.
     engine = RouterEngine([PLAN_REPLY], ["bad", "bad2", "\n  exact GOODMARK"])
     verifier = ScriptedVerifier(lambda code: "GOODMARK" in code)
     record = _harness(
@@ -247,7 +266,7 @@ def test_allocator_refuses_planner_on_hard_start():
     assert len(decisions) == 1
     assert decisions[0]["action"] == "prune"
     assert decisions[0]["reason"] == "no_negative_margin"
-    assert decisions[0]["margins"]["decompose"] == pytest.approx(9.95)
+    assert decisions[0]["margins"]["decompose"] == pytest.approx(3.159)
     assert decisions[0]["budget_left"] == 22.0  # 24 minus the flat window
 
 
@@ -314,16 +333,17 @@ def test_allocator_refuses_deep_escalation_under_unbounded_depth():
     """Adaptive depth is energy-bounded, not merely arithmetic-bounded.
 
     Six primed successes keep the root split cheap: p-hat(root) = 8/14
-    saturates child_boost (min(1, 2*0.57) = 1), so the root decompose
-    margin is 1 + 1 + 9 - 0.7*24 = -5.8 and the first level is bought.
-    Both child samples then fail: p-hat(root.c1) falls to 8/16 = 0.5
-    while the credit halves to 12 (two nodes now), and the depth-1
-    replan margin turns positive — 1 + 1 + 7 - 0.7*12 = +0.6 — so the
-    allocator prunes exactly where no fixed cap exists.
+    saturates child_boost (q = 1), so the root decompose margin is
+    1 + 1 + 5 - 0.7*24 = -9.8 and the first level is bought. Both child
+    windows then fail both of their samples. The depth-1 replan on the
+    first child still sees saturated q (p-hat 8/16 = 0.5) but the credit
+    has fallen to 24/3 as the DAG grew: margin 1 + 1 + 4 - 0.7*8 = +0.4,
+    refused. The second child is worse — p-hat 8/18, q = 8/9, margin
+    +1.009 — so the allocator prunes exactly where no fixed cap exists.
     """
     engine = RouterEngine(
-        ['{"lemmas": %s}' % json.dumps([L1])],
-        ["bad", "bad2", "fa", "fb"],
+        [PLAN_REPLY],
+        ["bad", "bad2", "fa", "fb", "fc", "fd"],
     )
     verifier = ScriptedVerifier(lambda code: False)
     alloc = EnergyAllocator()
@@ -335,18 +355,68 @@ def test_allocator_refuses_deep_escalation_under_unbounded_depth():
     decisions = record["allocator"]["decisions"]
     assert [d["action"] for d in decisions] == [
         "decompose", "sample", "sample", "prune",
+        "sample", "sample", "prune",
     ]
     # The root split was cheap (saturated child_boost)...
-    assert decisions[0]["margins"]["decompose"] == pytest.approx(-5.8)
-    # ...and the depth-1 escalation was not (p-hat fell, credit halved).
-    assert decisions[-1]["node_id"] == "root.c1"
-    assert decisions[-1]["reason"] == "no_negative_margin"
-    assert decisions[-1]["margins"]["decompose"] == pytest.approx(0.6)
-    assert record["states"]["guards"] == ["energy_refused:root.c1"]
+    assert decisions[0]["margins"]["decompose"] == pytest.approx(-9.8)
+    # ...and both depth-1 escalations were not: credit fell to 24/3 as
+    # the DAG grew, and p-hat fell with each child's own failures.
+    assert decisions[3]["node_id"] == "root.c1"
+    assert decisions[3]["reason"] == "no_negative_margin"
+    assert decisions[3]["margins"]["decompose"] == pytest.approx(0.4)
+    assert decisions[6]["node_id"] == "root.c2"
+    assert decisions[6]["reason"] == "no_negative_margin"
+    assert decisions[6]["margins"]["decompose"] == pytest.approx(1.0087)
+    assert record["states"]["guards"] == [
+        "energy_refused:root.c1",
+        "energy_refused:root.c2",
+    ]
     assert engine.planner_calls == 1
     assert record["plan_calls"] == 1
-    assert record["samples"] == 4  # 2 flat + the 2-sample child window
+    assert record["samples"] == 6  # 2 flat + the two 2-sample child windows
+    assert record["budget_spent"] == pytest.approx(7.0)
     assert record["structure"] == "decomposition"
     assert record["outcomes"]["D"] is False
     assert record["allocator"]["successes"] == 6  # primed, none live
-    assert record["allocator"]["failures"] == 4  # 2 direct + 2 child
+    assert record["allocator"]["failures"] == 6  # 2 direct + 4 child
+
+
+def test_root_package_is_affordable_after_flat_failure():
+    """The pilot-D degeneration, as a unit-level regression.
+
+    Eight flat failures leave 16 of 24 budget. The old lump-sum
+    affordability check priced the whole layer (plan + width*spc + 1
+    samples) up front and silently refused it for budget even though the
+    harness's incremental mechanics could buy it piece by piece.
+    Affordability is now the minimal live purchase (the plan call plus
+    one child sample), so the decision falls to the margin — where it
+    is honestly refused while flat evidence says the goal is far.
+    """
+    alloc = EnergyAllocator()
+    for _ in range(8):
+        alloc.observe("root", False)
+    d = alloc.decide(
+        can_decompose=True,
+        node_id="root",
+        width=4,
+        samples_per_child=4,
+        node_count=1,
+        budget_left=16.0,
+    )
+    assert d.action == "prune"
+    assert d.reason == "no_negative_margin"
+    assert "decompose" in d.margins  # considered, priced, refused
+    # The same state one step from the pool floor: the plan call plus one
+    # child sample no longer fits, and the refusal is attributable.
+    d = alloc.decide(
+        can_decompose=True,
+        node_id="root",
+        width=4,
+        samples_per_child=4,
+        node_count=1,
+        budget_left=1.5,
+    )
+    assert d.action == "prune"
+    assert d.reason == "budget"
+    assert d.margins == {"prune": 0.0}
+    assert alloc.report()["decisions"][-1]["excluded_budget"] == ["decompose"]
