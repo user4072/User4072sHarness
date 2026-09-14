@@ -38,11 +38,22 @@ print("allocator actions:", sum(acts.values()), acts)
 for m in margins:
     print("  margin p_hat=%s m=%s reason=%s" % m)
 
-# Purchases (decompose/plan) detail
+# Purchases (decompose bought via negative margin) vs refusals detail
 for r in clean:
     for d in r["allocator"].get("decisions") or []:
-        if d.get("action") not in (None, "keep_solo", "refuse"):
+        if d.get("action") in ("decompose", "sample"):
             print("PURCHASE", r["task_id"], d)
+refusal_rows = [
+    (r["task_id"], d.get("p_hat"), (d.get("margins") or {}).get("decompose"),
+     d.get("reason"))
+    for r in clean
+    for d in (r["allocator"].get("decisions") or [])
+    if d.get("action") == "prune"
+]
+if refusal_rows:
+    print("refusals (task, p_hat, decompose margin, reason):")
+    for row in refusal_rows:
+        print("  ", row)
 
 # Current run-level state
 last = clean[-1]["allocator"] if clean else {}
