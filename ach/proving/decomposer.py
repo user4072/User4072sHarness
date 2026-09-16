@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 
 from ach.inference.base import InferenceEngine
 from ach.proving.syntax import (
@@ -282,6 +283,7 @@ class LemmaProposer:
         goal_context: str = "",
         parent_key: str | None = None,
         strict: bool = False,
+        before_draw: Callable[[], bool] | None = None,
     ) -> list[str]:
         """Return validated, renamed auxiliary declarations (possibly none).
 
@@ -295,7 +297,9 @@ class LemmaProposer:
         width with depth); ``goal_context`` is pre-formatted ``--`` comment
         lines (ancestor chain, proved siblings) that make a deep split
         informed; ``parent_key``/``strict`` drive the admission rule for
-        shrinking splits.
+        shrinking splits. ``before_draw`` authorizes and charges each draw
+        before inference; returning False stops retries without an engine
+        call. Standalone callers may omit it and use the tries cap alone.
         """
         base = sanitize_name(
             theorem_name or declaration_name(root_statement) or "thm"
@@ -317,6 +321,8 @@ class LemmaProposer:
         self.last_draws = 0
         lemmas: list[str] = []
         for _ in range(self.tries):
+            if before_draw is not None and not before_draw():
+                break
             result = self.engine.infer(prompt, budget=self.budget)
             self.last_tokens += result.stats.total_tokens
             self.last_draws += 1

@@ -11,6 +11,7 @@ import pytest
 from ach.core.types import StepStats
 from ach.inference.base import InferenceResult
 from ach.inference.lean_repl import LeanReplVerifier, VerifyResult
+from ach.proving.decomposer import LemmaProposer
 from ach.proving.harness import PROMPT_PREFIX, ProofHarness
 from ach.proving.library import LemmaLibrary
 
@@ -72,6 +73,21 @@ def _harness(engine, verifier, **kwargs) -> ProofHarness:
     )
     defaults.update(kwargs)
     return ProofHarness(engine, verifier, **defaults)
+
+
+@pytest.mark.parametrize("plan_cost", [1.0, 2.0])
+def test_planner_retries_charge_shared_budget(plan_cost):
+    engine = RouterEngine([], ["bad", "bad"])
+    proposer = LemmaProposer(engine, tries=10)
+    record = _harness(
+        engine, ScriptedVerifier(lambda code: False), proposer=proposer,
+        total_budget=2 + 2 * plan_cost, node_samples=1, plan_cost=plan_cost,
+    ).solve(context=CTX, statement=STMT)
+    assert engine.planner_calls == 2
+    assert record["plan_calls"] == 2
+    assert record["budget_spent"] == pytest.approx(2 + 2 * plan_cost)
+    assert record["budget_left"] == pytest.approx(0)
+    assert record["tokens"] == 120
 
 
 def test_direct_success_is_paired_stream():

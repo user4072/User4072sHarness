@@ -494,13 +494,17 @@ class ProofHarness:
                 # Refused structure is counted, never started (Section 17).
                 sm.guard("energy_refused", node_id)
                 return None
-        # The whole layer must be affordable before any of it starts
-        # (Section 17: never begin structure the budget cannot finish).
+        # Section 17: never begin structure the budget cannot finish.
         reserve = self.plan_cost + self.node_samples * self.sample_cost
         if not self._afford(pool, reserve, record, state, tag="decompose"):
             sm.guard("decompose", node_id)
             return None
-        self._charge(pool, self.plan_cost, record, state, tag="plan")
+        # Charge per planner draw, not per proposal: retries must pay from
+        # the same pool and cannot start unpaid (offline audit, §3.3).
+        def pay_draw() -> bool:
+            return self._charge(pool, self.plan_cost, record, state,
+                                tag="plan_draw")
+
         lemmas = self.proposer.propose(
             node.statement,
             self._planner_base(dag, node, record),
@@ -508,6 +512,7 @@ class ProofHarness:
             goal_context=self._planner_context(dag, node),
             parent_key=signature_key(node.statement),
             strict=node.depth >= 1,
+            before_draw=pay_draw,
         )
         state["tokens"] += self.proposer.last_tokens
         # plan_calls counts model draws, not proposals: a retried planner
