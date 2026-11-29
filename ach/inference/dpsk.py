@@ -50,6 +50,7 @@ import urllib.request
 
 from ach.core.types import StepStats
 from ach.inference.base import InferenceEngine, InferenceResult
+from ach.inference.connection_retry import open_with_refusal_retry
 
 #: Marks the harness's completion-request prompts (vs planner prompts).
 _COMPLETION_MARK = "Complete the following Lean 4 code:"
@@ -168,7 +169,13 @@ class DpskProverEngine(InferenceEngine):
         temperature: float = 1.0,
         top_p: float = 0.95,
         keep_alive: str = "60m",
+        connection_retries: int = 0,
+        on_connection_retry=None,
     ):
+        if type(connection_retries) is not int or connection_retries < 0:
+            raise ValueError("connection_retries must be a non-negative integer")
+        self.connection_retries = connection_retries
+        self.on_connection_retry = on_connection_retry
         self.model = model
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
@@ -220,6 +227,7 @@ class DpskProverEngine(InferenceEngine):
         result = self._chat(message)
         result.meta["protocol"] = "dpskcot"
         block = extract_code_block(result.text)
+        result.meta.update(block_found=block is not None, header_found=False, multi_decl=False)
         if block is None:
             result.text = ""
             return result
@@ -269,7 +277,10 @@ class DpskProverEngine(InferenceEngine):
         )
         started = time.perf_counter()
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as resp:
+            with open_with_refusal_retry(
+                urllib.request.urlopen, request, timeout=self.timeout,
+                retries=self.connection_retries, on_retry=self.on_connection_retry,
+            ) as resp:
                 body = resp.read().decode("utf-8")
         except urllib.error.URLError as exc:
             raise RuntimeError(

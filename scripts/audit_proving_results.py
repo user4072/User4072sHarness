@@ -202,7 +202,10 @@ def main() -> int:
         "## miniF2F (test split)",
         "",
     ]
-    v18_files = sorted(RESULTS.glob("v18_minif2f_*.json"))
+    v18_files = sorted(
+        p for p in RESULTS.glob("v18_minif2f_*.json")
+        if not p.name.endswith(".counters.json")
+    )
     if v18_files:
         for name in [f.name for f in v18_files]:
             out += v16_block(

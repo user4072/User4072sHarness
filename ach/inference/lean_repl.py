@@ -155,13 +155,34 @@ class LeanReplVerifier:
     def _alive(self) -> bool:
         return self._proc is not None and self._proc.poll() is None
 
-    def _send(self, obj: dict[str, Any]) -> None:
+    def _send(self, obj: dict[str, Any], timeout: float = 120.0) -> None:
         assert self._proc is not None and self._proc.stdin is not None
         # The REPL reads each command with getLines: lines are accumulated
         # until a *blank* line (or EOF), so every command needs the extra
         # newline terminator or it sits in the input buffer forever.
-        self._proc.stdin.write(json.dumps(obj, ensure_ascii=False) + "\n\n")
-        self._proc.stdin.flush()
+        payload = json.dumps(obj, ensure_ascii=False) + "\n\n"
+        # A context or declaration can be larger than the pipe buffer.  If
+        # the REPL dies between the spawn and the write, ``write`` blocks
+        # forever on a full pipe, and no read timeout can rescue the caller.
+        # Write from a helper thread so a wedged pipe surfaces as OSError and
+        # the caller can restart the session.
+        failure: list[BaseException] = []
+
+        def writer() -> None:
+            try:
+                assert self._proc is not None and self._proc.stdin is not None
+                self._proc.stdin.write(payload)
+                self._proc.stdin.flush()
+            except BaseException as exc:  # noqa: BLE001 - reported to caller
+                failure.append(exc)
+
+        thread = threading.Thread(target=writer, daemon=True)
+        thread.start()
+        thread.join(timeout)
+        if thread.is_alive():
+            raise OSError(f"REPL stdin blocked for more than {timeout}s")
+        if failure:
+            raise OSError(f"REPL stdin closed: {failure[0]!r}")
 
     def _read_response(self, timeout: float) -> dict[str, Any] | None:
         """Read one JSON response (terminated by a blank line).
@@ -224,7 +245,13 @@ class LeanReplVerifier:
         if not context.strip():
             self._env_id = 0
             return self._env_id
-        response = self._load_context_raw(context)
+        try:
+            response = self._load_context_raw(context)
+        except OSError:
+            # The session died between spawn and the first write; one
+            # transparent retry in a fresh session.
+            self.start()
+            response = self._load_context_raw(context)
         errors = [
             m.get("data", "")
             for m in response.get("messages", [])

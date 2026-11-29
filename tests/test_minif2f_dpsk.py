@@ -270,6 +270,26 @@ def test_prove_without_block_is_a_failed_sample(monkeypatch):
     result = engine.infer(PROMPT_PREFIX + TASK.context + TASK.statement)
     assert result.text == ""
     assert engine.counters["block_found"] == 0
+    assert result.meta["block_found"] is False
+
+
+def test_truncated_reply_is_reported_without_inventing_proof(monkeypatch):
+    from ach.core.types import StepStats
+    from ach.inference.base import InferenceResult
+
+    engine = DpskProverEngine("goedel")
+    response = InferenceResult(
+        text="Plan continues without a completed Lean block",
+        stats=StepStats(prompt_tokens=289, completion_tokens=4096, total_tokens=4385),
+        meta={"done_reason": "length"},
+    )
+    monkeypatch.setattr(engine, "_chat", lambda message: response)
+    result = engine.infer(PROMPT_PREFIX + TASK.context + TASK.statement)
+    assert result.text == ""
+    assert result.meta["done_reason"] == "length"
+    assert result.meta["block_found"] is False
+    assert result.meta["header_found"] is False
+    assert result.stats.total_tokens == 4385
 
 
 def test_planner_prompt_passes_through(monkeypatch):
