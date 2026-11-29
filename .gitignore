@@ -44,3 +44,11 @@ lean_env/
 # Extracted focused proving repo (build artifact of
 # scripts/extract_focused_repo.py)
 focused_repo/
+
+# Scratch probes and personal working notes (kept locally, not in git)
+tmp_*
+RESUME.md
+
+# LaTeX build artifacts
+paper/*.aux
+paper/*.out
