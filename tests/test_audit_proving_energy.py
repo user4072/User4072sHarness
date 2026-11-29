@@ -24,6 +24,15 @@ from scripts.audit_proving_energy import (
 
 ROOT = Path(__file__).resolve().parents[1]
 
+# The three checkpoint-dependent tests below audit the retained run
+# checkpoints under results/, which are gitignored; skip them on clones
+# that do not carry the data (e.g. CI) instead of failing.
+CHECKPOINTS_PRESENT = all((ROOT / name).exists() for name in CHECKPOINTS)
+needs_checkpoints = pytest.mark.skipif(
+    not CHECKPOINTS_PRESENT,
+    reason="local result checkpoints (results/, gitignored) are absent",
+)
+
 
 def direct_record(task: str = "test") -> dict:
     return {
@@ -277,6 +286,7 @@ def test_cli_fails_clearly_and_does_not_overwrite_report(tmp_path, capsys):
     assert output.read_text(encoding="utf-8") == "keep me"
 
 
+@needs_checkpoints
 def test_v20_missing_allocator_fails_clearly(monkeypatch):
     from scripts import audit_proving_energy as module
 
@@ -293,6 +303,7 @@ def test_v20_missing_allocator_fails_clearly(monkeypatch):
         audit(ROOT)
 
 
+@needs_checkpoints
 def test_report_exposes_retry_charge_mismatch_without_repricing_history():
     evidence = audit(ROOT)
     totals = evidence["runs"][0]["summary"]["totals"]
@@ -308,6 +319,7 @@ def test_report_exposes_retry_charge_mismatch_without_repricing_history():
     assert "not missing tokens or discarded-work cost" in report
 
 
+@needs_checkpoints
 def test_actual_checkpoints_and_report_are_reproducible():
     # Reads local evidence only: never imports experiments or inference modules.
     evidence = audit(ROOT)
