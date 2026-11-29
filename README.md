@@ -402,6 +402,67 @@ not report it. Self-consistency detects *variance*, never *systematic
 error*; the §51 win holds where the signal is honest (calibrated
 self-reports, or real models whose errors are more independent).
 
+## Automated theorem proving: the finishing floor (paper results)
+
+The current research thread ([paper/paper.tex](paper/paper.tex),
+[Markdown draft](paper/proving_paper_draft.md)) asks a question that
+pass@K evaluation never asks: **before buying another sample — is a miss
+even a model miss?** We answer it with an *empty-draft control*: the same
+deterministic, kernel-checked tactic portfolio applied to the bare goal
+(the **finishing floor**). It costs zero model draws, so whatever it
+closes is an exact measure of the automation component hidden inside
+reported best-of-K failures. The prover is a local, frozen
+Goedel-Prover-V2-8B; every accepted proof is a whole-declaration Lean
+kernel check against the original statement.
+
+**Claims (all kernel-checked, at zero additional sampling):**
+
+1. **The automation gradient.** The floor closes 43.8% of best-of-8
+   misses on easy FormalMATH (7/16), 7.1% on non-Prealgebra (1/14), and
+   2.4% on miniF2F (2/84). How much of a "miss" is a model failure is a
+   property of the benchmark's distance from Mathlib automation.
+   ![The automation gradient](paper/figures/fig1_automation_gradient.png)
+2. **The floor nearly matches an 8-draw prover.** On the easy slice
+   (n=55) the floor alone proves 38/55 against best-of-8's 39 — with no
+   model calls — and the two prove nearly disjoint theorem sets (8
+   prover-only vs 7 floor-only). Finishing the model's own failed drafts
+   adds 2 more, for a union of 48/55 (exact McNemar p = 0.0039).
+   ![Four-way partition of the easy slice](paper/figures/fig2_partition.png)
+3. **Draft finishing converts 44% of failed drafts for free.** 55 of the
+   125 stored failed drafts on the easy-slice misses become
+   kernel-checked proofs (53 fills, 1 graft, 1 hole; 9 of 16 theorems;
+   2,458 kernel checks, 0 new tokens). All 9 repaired proofs were
+   re-derived and independently re-checked in fresh REPL sessions.
+4. **Finishing yield is bounded by what the protocol emits.** Under the
+   official chat protocol on miniF2F, 27 of 56 failed draws contain no
+   code block and 17 are bare `sorry` bodies — recovery 0/56, against
+   7/7 on solved theorems. Audit the emission before building a
+   finisher.
+   ![Protocol emission audit](paper/figures/fig4_protocol_audit.png)
+5. **Structure complements the floor.** A one-level proof-DAG repairs 6
+   easy-slice theorems (p = 0.031) and 5 miniF2F theorems (160 → 165,
+   p = 0.062) on a shared direct prefix; the floor adds one theorem the
+   DAG misses, for a union of 166/244. A matched flat stream recovers 2
+   of the 5 miniF2F repairs, bounding the structural attribution.
+   ![miniF2F policy comparison](paper/figures/fig5_minif2f_policies.png)
+6. **Structure's residual is lemma relevance, not assembly.** Of the 84
+   decomposed miniF2F roots, 17 have every child proved yet the root
+   still fails: 33 of their 53 lemmas silently quantify over fresh
+   variables (`autoImplicit`), disconnecting them from the goal. A strict
+   lift repairs 47/53; three zero-draw composers close 0/17; 102 model
+   draws convert 2 — both by fresh proofs that cite no child. The
+   bottleneck is what the planner proposes, not how it is assembled.
+   ![Composition funnel](paper/figures/fig3_composition_funnel.png)
+
+**The resulting spend rule for frozen provers:** measure the floor first
+(it is free) → audit what the protocol emits → finish structured drafts
+→ buy structure last.
+
+Reproduce the figures with `.venv/Scripts/python.exe scripts/make_figures.py`;
+the artifact trail and per-experiment commands are in the paper's
+appendix. Paper PDF: `pdflatex paper.tex` (twice) inside `paper/`.
+<!-- ZENODO:DOI -->
+
 ## Roadmap
 
 All phases of Section 49 are implemented. Current work: FormalMATH-Bench

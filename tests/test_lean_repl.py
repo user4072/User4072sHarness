@@ -80,7 +80,9 @@ def fake(tmp_path):
     bin_dir.mkdir(parents=True)
     bin_name = "repl.exe" if os.name == "nt" else "repl"
     (bin_dir / bin_name).write_text("stub")
-    verifier = FakeReplVerifier(tmp_path, script, check_timeout=2.0)
+    # Generous timeout: cold process spawns can take >2s under Windows
+    # antimalware scans; these tests verify protocol behavior, not speed.
+    verifier = FakeReplVerifier(tmp_path, script, check_timeout=10.0)
     yield verifier, log
     verifier.close()
     os.environ.pop("FAKE_REPL_LOG", None)
