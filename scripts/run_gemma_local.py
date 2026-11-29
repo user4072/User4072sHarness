@@ -84,7 +84,7 @@ def main() -> int:
         for name, benchmark, limit, checkpoint, extra in STEPS:
             out = RESULTS / checkpoint
             base = [
-                sys.executable, "-m", "experiments.v13_external_benchmark",
+                sys.executable, "-m", "experiments.external_benchmark",
                 "--benchmark", benchmark,
                 "--limit", str(limit),
                 *COMMON,

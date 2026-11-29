@@ -6,7 +6,7 @@ from ach.core.types import StepStats
 from ach.inference.base import InferenceResult
 from ach.inference.lean_repl import LeanReplVerifier, VerifyResult
 from experiments.benchmarks.formalmath import FormalMATHTask
-from experiments.v15_formalmath import run_theorem, summarize
+from experiments.formalmath_adaptive import run_theorem, summarize
 
 
 class ScriptedEngine:

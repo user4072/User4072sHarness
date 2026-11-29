@@ -11,7 +11,7 @@ from ach.learning.policy_learner import (
     load_policy,
     save_policy,
 )
-from experiments.v0_benchmark import TASKS, build_difficulty, score
+from experiments.benchmark_abc import TASKS, build_difficulty, score
 
 
 def test_learn_picks_most_efficient_candidate():

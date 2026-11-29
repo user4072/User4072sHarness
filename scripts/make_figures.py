@@ -135,7 +135,7 @@ def fig_gradient() -> None:
     for yy, (_, m, f, d) in zip(y, TABLE1):
         share = f / m
         ax.text(
-            f + d + 1.2, yy, f"{share:.1%} automation",
+            f + d + 1.8, yy, f"{share:.1%} automation",
             va="center", fontsize=SIZES[1], color=FLOOR, fontweight="bold",
         )
     ax.set_title(
@@ -163,9 +163,9 @@ PARTITION = [
 
 
 def fig_partition() -> None:
-    fig, ax = plt.subplots(figsize=(6.5, 2.0))
+    fig, ax = plt.subplots(figsize=(6.5, 2.6))
     ax.set_xlim(0, 55)
-    ax.set_ylim(-0.55, 1.05)
+    ax.set_ylim(-0.75, 1.05)
     ax.axis("off")
     # composition bar: one row, five segments (Table 2, n = 55)
     segs = [
@@ -187,14 +187,15 @@ def fig_partition() -> None:
             ha="center", fontsize=SIZES[1], color=INK)
     ax.text(54.5, 0.86, "union 48/55 (87.3%)", ha="right",
             fontsize=SIZES[1], fontweight="bold", color=INK)
-    # below-bar labels with leaders for the small segments
-    ax.text(38.0, 0.06, "floor only — 7", ha="center", fontsize=SIZES[1], color=INK)
-    _leader(ax, 42.0, 0.11, 42.5, 0.28)
-    ax.text(44.5, -0.32, "draft finishing only — 2", ha="center",
+    # the two 7-theorem segments sit directly under their segments, so
+    # their labels need no leader; the 2-theorem segment is narrower than
+    # its label, so its label drops to a second row with one vertical
+    # leader through the gap between the row-one labels.
+    ax.text(42.5, -0.18, "floor only — 7", ha="center", fontsize=SIZES[1], color=INK)
+    ax.text(51.5, -0.18, "neither — 7", ha="center", fontsize=SIZES[1], color=INK)
+    ax.text(47.5, -0.58, "draft finishing only — 2", ha="center",
             fontsize=SIZES[1], color=INK)
-    _leader(ax, 47.7, -0.27, 47.5, 0.28)
-    ax.text(51.0, 0.06, "neither — 7", ha="center", fontsize=SIZES[1], color=INK)
-    _leader(ax, 53.6, 0.11, 52.2, 0.28)
+    _leader(ax, 47.5, -0.45, 47.5, 0.27)
     ax.set_title(
         "An 8-draw prover and a zero-draw portfolio prove\n"
         "nearly disjoint theorem sets (easy slice, n = 55)",
@@ -274,10 +275,10 @@ def fig_funnel() -> None:
     _arrow(ax, 0.7675, 0.358, 0.7675, 0.313)
 
     ax.text(
-        0.5, 1.02,
+        0.01, 1.02,
         "All-children-proved roots fail because the lemmas\n"
         "never mention the goal",
-        ha="center", va="bottom", fontsize=SIZES[0], fontweight="bold",
+        ha="left", va="bottom", fontsize=SIZES[0], fontweight="bold",
     )
     ax.text(
         0.765, 0.115,
@@ -341,27 +342,21 @@ def fig_protocol() -> None:
 def fig_minif2f() -> None:
     fig, ax = plt.subplots(figsize=(6.5, 2.8))
     policies = [
-        ("B best-of-8", 160, 1952, MODEL),
-        ("D one-level DAG", 165, 1542, STRUCT),
-        ("union of B, D, floor", 166, None, BOTH),
+        ("B best-of-8\n(1,952 draws)", 160, MODEL),
+        ("D one-level DAG\n(1,542 draws)", 165, STRUCT),
+        ("union of B, D, floor\n(floor at zero draws)", 166, BOTH),
     ]
     x = range(len(policies))
     vals = [p[1] for p in policies]
-    cols = [p[3] for p in policies]
+    cols = [p[2] for p in policies]
     ax.bar(x, vals, width=0.5, color=cols)
     ax.set_xticks(list(x), [p[0] for p in policies])
     ax.set_ylabel("miniF2F theorems proved (of 244)")
     ax.set_ylim(150, 172)
     ax.set_yticks([150, 155, 160, 165, 170])
     ax.margins(x=0.04)
-    for xi, (_, val, draws, _) in zip(x, policies):
+    for xi, (_, val, _) in zip(x, policies):
         ax.text(xi, val + 0.5, str(val), ha="center", fontsize=SIZES[0], fontweight="bold")
-        if draws:
-            ax.text(xi, 150.8, f"{draws} draws", ha="center", fontsize=SIZES[2], color=INK)
-    ax.text(
-        2, 150.8, "+ floor at zero draws", ha="center",
-        fontsize=SIZES[2], color=INK,
-    )
     ax.set_title(
         "Decomposition and the floor add six miniF2F\n"
         "theorems on one shared stream",

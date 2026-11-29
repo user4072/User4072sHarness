@@ -1,4 +1,4 @@
-"""v21 policy arithmetic and observation/calibration boundaries; no models."""
+"""policy arithmetic and observation/calibration boundaries; no models."""
 
 import copy
 import json

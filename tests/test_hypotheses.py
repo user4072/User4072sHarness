@@ -1,10 +1,10 @@
-"""Tests for the Section 42 hypothesis suite (experiments.v10_hypotheses)."""
+"""Tests for the Section 42 hypothesis suite (experiments.research_hypotheses)."""
 
 from __future__ import annotations
 
 import json
 
-from experiments.v10_hypotheses import (
+from experiments.research_hypotheses import (
     TASKS,
     StallEngine,
     h1_adaptive_organization,

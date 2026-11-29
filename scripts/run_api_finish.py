@@ -130,7 +130,7 @@ def main() -> int:
             out = Path(job["checkpoint"])
             for pass_no in range(1, MAX_JOB_PASSES + 1):
                 cmd = [
-                    sys.executable, "-m", "experiments.v13_external_benchmark",
+                    sys.executable, "-m", "experiments.external_benchmark",
                     *job["args"], *COMMON,
                 ]
                 cmd += ["--resume", str(out), "--retry-errors"] if out.exists() \

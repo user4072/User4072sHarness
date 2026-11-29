@@ -28,8 +28,8 @@ SOURCES = (
     "ach/proving/decomposer.py",
     "ach/proving/dag.py",
     "ach/proving/states.py",
-    "experiments/v19_minif2f_full.py",
-    "experiments/v20_minif2f_gaps.py",
+    "experiments/skill_reuse_full.py",
+    "experiments/vision_gaps.py",
 )
 
 
@@ -624,7 +624,7 @@ def render_report(result: dict) -> str:
         for entry in c["delta_mismatches"]:
             lines += [f"  - Row {entry['row']} `{entry['task_id']}`: snapshot delta "
                       f"{entry['delta']}, retained direct verdicts {entry['retained_verdicts']} (successes, failures)."]
-    lines += ["", "`experiments/v19_minif2f_full.py` and `v20_minif2f_gaps.py` store "
+    lines += ["", "`experiments/skill_reuse_full.py` and `v20_minif2f_gaps.py` store "
               "a task-keyed `done` dictionary. Resuming seeds/upserts it; retrying an "
               "error replaces its row without moving its insertion position. Tasks "
               "are grouped by context. Thus array order is not necessarily execution "

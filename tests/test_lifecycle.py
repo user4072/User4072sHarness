@@ -180,7 +180,7 @@ def test_lifecycle_keeps_answer_source_alive():
 
 
 def test_v11_experiment_lifecycle_saves_budget():
-    from experiments.v11_lifecycle import run_task
+    from experiments.agent_lifecycle import run_task
 
     goal, expected = "What is 17 * 23? Reply with just the number.", "391"
     plain = run_task(goal, expected, lifecycle=None, helpers=3)

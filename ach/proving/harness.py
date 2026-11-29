@@ -425,7 +425,7 @@ class ProofHarness:
         state: dict[str, Any],
         pool: Budget,
     ) -> bool:
-        """v19 mechanism A: reuse a stored proof for a *non-root* goal.
+        """mechanism A: reuse a stored proof for a *non-root* goal.
 
         The root's skill path is ``_try_skill``; this is the cross-theorem
         channel — a subgoal proposed during theorem B whose proposition

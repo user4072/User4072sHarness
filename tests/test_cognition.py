@@ -13,7 +13,7 @@ from ach.core.cognition import (
 from ach.core.runtime import AdaptivePolicy, Runtime
 from ach.core.task import make_task
 from ach.inference.mock import MockEngine
-from experiments.v0_benchmark import TASKS, build_difficulty
+from experiments.benchmark_abc import TASKS, build_difficulty
 
 
 def test_structure_level_tiers():

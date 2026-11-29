@@ -1,4 +1,4 @@
-"""v21 whole-window allocation, independent of the legacy allocator.
+"""whole-window allocation, independent of the legacy allocator.
 
 Calibration contract
 --------------------

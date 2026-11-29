@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from experiments.benchmarks.formalmath import FormalMATHTask
+from experiments.formalmath_adaptive import difficulty_filter, stratified_sample
 from experiments.formalmath_allocation import (
     adaptive_allocation,
     analyze,
@@ -12,7 +13,6 @@ from experiments.formalmath_allocation import (
     load_records,
     pass_at_k,
 )
-from experiments.v15_formalmath import difficulty_filter, stratified_sample
 
 
 def _task(task_id: str, domain: str = "", source: str = "") -> FormalMATHTask:

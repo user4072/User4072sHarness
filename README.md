@@ -95,7 +95,7 @@ Adaptive mechanisms (spec §59):
   cognitive structure it actually drew (`cognition`: skill < solver <
   verification < ensemble < decomposition). The principle is testable:
   across a stream, easy tasks must not draw more structure than hard ones
-  (`ach/core/cognition.py`, reported by `experiments.v10_hypotheses`).
+  (`ach/core/cognition.py`, reported by `experiments.research_hypotheses`).
 - **Cognitive instruction set** (Section 31) — the Harness exposes a fixed
   set of executable cognitive operations (SPAWN, MERGE, QUERY, RETRIEVE,
   STORE, SUMMARIZE, COMPRESS, REFLECT, BROADCAST, MESSAGE, SLEEP, WAKE,
@@ -128,7 +128,7 @@ Adaptive mechanisms (spec §59):
   critic's correction seeds the vote). Opt-in per run via
   `Runtime(topology_states=True)`; the walked path, final level, and
   guard events are reported in the outcome (`ach/topology/states.py`,
-  demonstrated by `experiments.v14_topology_states`).
+  demonstrated by `experiments.topology_states`).
 
 ## Setup
 
@@ -156,62 +156,62 @@ Each phase has a demonstration experiment under `experiments/`:
 
 | Experiment | Question | Command |
 | ---------- | -------- | ------- |
-| v0 (§51) | Adaptive verification beats fixed pipeline | `python -m experiments.v0_benchmark --engine mock` |
-| v1 (Phase 2) | Fixed vs adaptive multi-agent organization | `python -m experiments.v1_multi_agent --engine mock` |
-| v2 (Phase 3) | Topology emerges from computation | `python -m experiments.v2_topology --engine mock` |
-| v3 (Phase 4) | Scarce budget goes to high-priority agents | `python -m experiments.v3_allocation` |
-| v4 (Phase 5) | Decomposition solves structurally hard tasks | `python -m experiments.v4_decompose --engine mock` |
-| v5 (Phase 6) | Metacognition adapts the escalation threshold | `python -m experiments.v5_metacognition --engine mock` |
-| v6 (Phase 7) | Repeated tasks become cheap skills | `python -m experiments.v6_skills --engine mock` |
-| v7 (Phase 8) | Agent clusters coarse-grain into meta-agents | `python -m experiments.v7_coarse_grain --engine mock` |
-| v8 (Phase 9) | The Harness learns its own organization | `python -m experiments.v8_learning --engine mock` |
-| v9 (Phase 10) | Same Harness across multiple backends | `python -m experiments.v9_model_independence --models ollama:llama3.2:3b,ollama:gemma3:4b --tasks 4` |
-| v10 (§42) | The eight core hypotheses (H1–H8) as a pass/fail suite | `python -m experiments.v10_hypotheses` |
-| v11 (§27) | Agent death: reaping stalled agents saves budget | `python -m experiments.v11_lifecycle` |
-| v12 (§39) | The runtime as an adaptive graph cellular automaton | `python -m experiments.v12_cellular` |
-| v13 (external) | Real benchmarks (GSM8K, MMLU, BFCL, LiveBench) against any external model API | `python -m experiments.v13_external_benchmark --model gpt-4o-mini --limit 25` |
-| v14 (§8/§33) | Organization as an adaptive topology state machine | `python -m experiments.v14_topology_states` |
-| v15 (FormalMATH) | Verification-gated theorem proving: the Lean kernel as a perfect critic | `python -m experiments.v15_formalmath --model Goedel-Prover-V2-8B.Q8_0 --limit 10 --domain-contains Prealgebra` |
+| benchmark_abc (§51) | Adaptive verification beats fixed pipeline | `python -m experiments.benchmark_abc --engine mock` |
+| multi_agent (Phase 2) | Fixed vs adaptive multi-agent organization | `python -m experiments.multi_agent --engine mock` |
+| dynamic_topology (Phase 3) | Topology emerges from computation | `python -m experiments.dynamic_topology --engine mock` |
+| resource_allocation (Phase 4) | Scarce budget goes to high-priority agents | `python -m experiments.resource_allocation` |
+| decompose_compose (Phase 5) | Decomposition solves structurally hard tasks | `python -m experiments.decompose_compose --engine mock` |
+| metacognition (Phase 6) | Metacognition adapts the escalation threshold | `python -m experiments.metacognition --engine mock` |
+| skill_consolidation (Phase 7) | Repeated tasks become cheap skills | `python -m experiments.skill_consolidation --engine mock` |
+| coarse_graining (Phase 8) | Agent clusters coarse-grain into meta-agents | `python -m experiments.coarse_graining --engine mock` |
+| runtime_learning (Phase 9) | The Harness learns its own organization | `python -m experiments.runtime_learning --engine mock` |
+| model_independence (Phase 10) | Same Harness across multiple backends | `python -m experiments.model_independence --models ollama:llama3.2:3b,ollama:gemma3:4b --tasks 4` |
+| research_hypotheses (§42) | The eight core hypotheses (H1–H8) as a pass/fail suite | `python -m experiments.research_hypotheses` |
+| agent_lifecycle (§27) | Agent death: reaping stalled agents saves budget | `python -m experiments.agent_lifecycle` |
+| cellular_automaton (§39) | The runtime as an adaptive graph cellular automaton | `python -m experiments.cellular_automaton` |
+| external_benchmark (real APIs) | Real benchmarks (GSM8K, MMLU, BFCL, LiveBench) against any external model API | `python -m experiments.external_benchmark --model gpt-4o-mini --limit 25` |
+| topology_states (§8/§33) | Organization as an adaptive topology state machine | `python -m experiments.topology_states` |
+| formalmath_adaptive (FormalMATH) | Verification-gated theorem proving: the Lean kernel as a perfect critic | `python -m experiments.formalmath_adaptive --model Goedel-Prover-V2-8B.Q8_0 --limit 10 --domain-contains Prealgebra` |
 
-`v0` also supports `--mock-mode silent` to simulate a protocol-ignoring model
+`benchmark_abc` also supports `--mock-mode silent` to simulate a protocol-ignoring model
 and force the self-consistency fallback. Policy knobs for that path:
 `probe_cost` (budget per self-consistency sample), `ensemble_margin`
 (minimum majority fraction adopted without verification, default 0.5), and
 `consensus_margin` (minimum agreement adopted without verification,
 default 1.0 = unanimity only).
 
-`v4` also supports `--decomposer model` to let the engine itself propose the
+`decompose_compose` also supports `--decomposer model` to let the engine itself propose the
 subgoals (the rule decomposer remains a free fallback):
 
 ```sh
-python -m experiments.v4_decompose --engine ollama --model llama3.2:3b --decomposer model
+python -m experiments.decompose_compose --engine ollama --model llama3.2:3b --decomposer model
 ```
 
 Against a local Ollama model:
 
 ```sh
-python -m experiments.v0_benchmark --engine ollama --model llama3.2:3b
+python -m experiments.benchmark_abc --engine ollama --model llama3.2:3b
 ```
 
 ## Headline results (deterministic mock)
 
-- **v0**: adaptive critic matches fixed-pipeline quality (8/8) at lower cost
+- **benchmark_abc**: adaptive critic matches fixed-pipeline quality (8/8) at lower cost
   (11 vs 16) — the §51 minimal viable experiment.
-- **v0 silent**: against a model that never reports uncertainty, the
+- **benchmark_abc silent**: against a model that never reports uncertainty, the
   self-consistency fallback recovers full quality (8/8, up from 5/8 for
   one-shot) at cost 17.6 vs 16 for the fixed pipeline. See the note below
   on why silent mode cannot *beat* the fixed pipeline on this mock.
-- **v1**: fixed ensemble is dominated (q=5/8 at cost 29); adaptive critic
+- **multi_agent**: fixed ensemble is dominated (q=5/8 at cost 29); adaptive critic
   solves 8/8 at cost 11.
-- **v3**: priority scheduling solves 8/8 under scarce budget where
+- **resource_allocation**: priority scheduling solves 8/8 under scarce budget where
   insertion-order scheduling solves 0/8.
-- **v4**: decomposition solves 4/4 compound tasks that one-shot cannot solve
+- **decompose_compose**: decomposition solves 4/4 compound tasks that one-shot cannot solve
   at all.
-- **v5**: metacognition raises the threshold 0.50 -> 0.75 from its own
+- **metacognition**: metacognition raises the threshold 0.50 -> 0.75 from its own
   escalation log, keeping quality 8/8 at cost 11 instead of 16.
-- **v6**: after skills form, a full pass answers 8/8 from cache at cost 0.8
+- **skill_consolidation**: after skills form, a full pass answers 8/8 from cache at cost 0.8
   vs 8.0 for inference (efficiency 1.43 vs 1.00 overall).
-- **v8**: policy search finds threshold=0.60/critic at efficiency 0.727 vs
+- **runtime_learning**: policy search finds threshold=0.60/critic at efficiency 0.727 vs
   the hand default 0.500, and persists/reloads the learned policy.
 - **v14**: topology states match adaptive quality (8/8) at the same cost
   (11) while exposing the organization walked: easy tasks resolve at
@@ -237,8 +237,8 @@ steps (cost 2.0/task). Numbers vary run to run (live LLMs); the
 efficiency gap is stable. Reproduce with:
 
 ```sh
-python -m experiments.v0_benchmark --engine ollama --model llama3.2:3b --tasks 4
-python -m experiments.v9_model_independence --models ollama:llama3.2:3b,ollama:gemma3:4b --tasks 4
+python -m experiments.benchmark_abc --engine ollama --model llama3.2:3b --tasks 4
+python -m experiments.model_independence --models ollama:llama3.2:3b,ollama:gemma3:4b --tasks 4
 ```
 
 ### External models (OpenAI-compatible endpoints)
@@ -252,18 +252,18 @@ hardcoded). Select a backend with the `openai:<model>` engine spec:
 set OPENAI_API_KEY=sk-...   # Windows cmd; use export on sh
 
 # OpenAI proper
-python -m experiments.v0_benchmark --engine openai --model gpt-4o-mini
+python -m experiments.benchmark_abc --engine openai --model gpt-4o-mini
 
 # OpenRouter (hundreds of hosted models)
-python -m experiments.v0_benchmark --engine openai --model openai/gpt-4o-mini \
+python -m experiments.benchmark_abc --engine openai --model openai/gpt-4o-mini \
     --base-url https://openrouter.ai/api/v1
 
 # A local vLLM / LM Studio / llama.cpp server
-python -m experiments.v0_benchmark --engine openai --model llama-3.1-8b \
+python -m experiments.benchmark_abc --engine openai --model llama-3.1-8b \
     --base-url http://localhost:8000/v1
 
 # Cross-model sweep mixing backends
-python -m experiments.v9_model_independence \
+python -m experiments.model_independence \
     --models ollama:llama3.2:3b,openai:gpt-4o-mini --tasks 4
 ```
 
@@ -273,7 +273,7 @@ engine never touches Harness code.
 
 ### Real benchmarks against external APIs
 
-`experiments.v13_external_benchmark` validates the Harness on real,
+`experiments.external_benchmark` validates the Harness on real,
 externally scored benchmarks instead of the toy arithmetic tasks. Four
 suites are supported (datasets are downloaded once and cached under
 `data/`), each scored with its published convention:
@@ -296,10 +296,10 @@ hardcoded:
 set OPENAI_API_KEY=sk-...   # Windows cmd; use export on sh
 
 # 25 GSM8K problems on OpenAI (a few cents)
-python -m experiments.v13_external_benchmark --model gpt-4o-mini --limit 25
+python -m experiments.external_benchmark --model gpt-4o-mini --limit 25
 
 # Full three-baseline suite on any OpenAI-compatible endpoint
-python -m experiments.v13_external_benchmark --benchmark mmlu \
+python -m experiments.external_benchmark --benchmark mmlu \
     --model openai/gpt-4o-mini --base-url https://openrouter.ai/api/v1 \
     --limit 100 --include-fixed --min-interval 6
 ```
@@ -308,7 +308,7 @@ Local models work too, with no API key (`--engine ollama` talks to the
 Ollama server; any OpenAI-compatible local server works via `--base-url`):
 
 ```sh
-python -m experiments.v13_external_benchmark --engine ollama \
+python -m experiments.external_benchmark --engine ollama \
     --model llama3.2:3b --limit 10
 ```
 

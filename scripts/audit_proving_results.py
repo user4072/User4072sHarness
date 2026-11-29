@@ -217,7 +217,7 @@ def main() -> int:
             )
     else:
         out += [
-            "- no checkpoint yet — run `experiments/v18_minif2f.py`",
+            "- no checkpoint yet — run `experiments/minif2f_protocol.py`",
             "",
         ]
     (RESULTS / "PROVING_RESULTS.md").write_text(

@@ -16,10 +16,10 @@ import runpy
 import sys
 
 MODULES = {
-    "demo": "experiments.v0_benchmark",
-    "hypotheses": "experiments.v10_hypotheses",
-    "prove": "experiments.v16_proof_dag",
-    "publish": "experiments.v17_reallocation",
+    "demo": "experiments.benchmark_abc",
+    "hypotheses": "experiments.research_hypotheses",
+    "prove": "experiments.proof_dag",
+    "publish": "experiments.budget_reallocation",
 }
 
 

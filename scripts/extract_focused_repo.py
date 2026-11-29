@@ -189,12 +189,12 @@ pip install -e ".[dev]"
 pytest tests/ -q          # unit tests; Lean not required (REPL tests skip)
 
 # FormalMATH-Lite, the flagship experiment set
-python -m experiments.v15_formalmath --help
-python -m experiments.v16_proof_dag --help
-python -m experiments.v17_reallocation --help
+python -m experiments.formalmath_adaptive --help
+python -m experiments.proof_dag --help
+python -m experiments.budget_reallocation --help
 
 # miniF2F under the official Goedel-Prover-V2 chat protocol (dpskcot)
-python -m experiments.v18_minif2f --limit 18 --stratify
+python -m experiments.minif2f_protocol --limit 18 --stratify
 
 # Recompute every published number from the checkpoints
 python scripts/audit_proving_results.py
@@ -217,7 +217,7 @@ context loads take seconds to minutes.
 - `ach/proving/` — proof DAG, harness, lemma planner, library, states
 - `ach/inference/` — engine base, Ollama/HTTP engines, dpskcot engine,
   Lean REPL verifier, mock
-- `experiments/v15…v18` — the four experiment generations (gating, DAG,
+- `experiments/formalmath_adaptive` through `minif2f_protocol` — the four proving experiments (gating, DAG,
   portfolio reallocation, miniF2F official protocol)
 - `experiments/benchmarks/` — FormalMATH-Lite and miniF2F loaders
 - `results/` — released per-theorem checkpoints (streams, DAGs, paths,
@@ -322,7 +322,7 @@ def verify(dest: Path) -> bool:
     """Import-closure + full test suite executed from inside the tree."""
     check = subprocess.run(
         [sys.executable, "-c",
-         "import ach, experiments.v18_minif2f as v; "
+         "import ach, experiments.minif2f_protocol as v; "
          "print(ach.__file__); print(v.__name__)"],
         cwd=dest, capture_output=True, text=True,
     )

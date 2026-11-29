@@ -72,7 +72,7 @@ def run_step(log, name: str, args: list[str], checkpoint: str,
              max_passes: int = 3) -> bool:
     out = RESULTS / checkpoint
     for pass_no in range(1, max_passes + 1):
-        cmd = [sys.executable, "-m", "experiments.v15_formalmath",
+        cmd = [sys.executable, "-m", "experiments.formalmath_adaptive",
                "--model", MODEL, "--budget-k", "8", *args]
         say(log, f"STEP {name} PASS {pass_no}: {' '.join(cmd[2:])}")
         started = time.perf_counter()

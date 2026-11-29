@@ -27,7 +27,7 @@ from experiments.benchmarks.report import (  # noqa: E402
     paired_analysis,
     render_markdown,
 )
-from experiments.v13_external_benchmark import summarize  # noqa: E402
+from experiments.external_benchmark import summarize  # noqa: E402
 
 SCORERS = {
     "gsm8k": score_numeric,

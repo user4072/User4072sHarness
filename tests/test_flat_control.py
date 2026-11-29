@@ -9,7 +9,7 @@ import pytest
 
 from ach.core.types import StepStats
 from ach.inference.base import InferenceResult
-from experiments import v19_flat_control as fc
+from experiments import flat_control as fc
 from experiments.benchmarks.minif2f import MiniF2FTask
 
 

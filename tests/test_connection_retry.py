@@ -7,8 +7,8 @@ from types import SimpleNamespace
 import pytest
 
 from ach.inference import connection_retry, dpsk, llm
+from ach.proving.pilot import PilotHarness
 from ach.proving.trace import EventTrace
-from ach.proving.v21 import V21Harness
 
 
 @pytest.mark.parametrize("engine_class", [dpsk.DpskProverEngine, llm.OllamaEngine])
@@ -29,7 +29,7 @@ def test_refusal_recovers_one_logical_inference(monkeypatch, engine_class):
                           on_connection_retry=lambda *args: notices.append(args))
     trace = EventTrace()
     verifier = SimpleNamespace(check=lambda code: SimpleNamespace(verified=True, errors=[]))
-    record = V21Harness(engine, verifier, total_budget=1, k_direct=1, node_samples=1,
+    record = PilotHarness(engine, verifier, total_budget=1, k_direct=1, node_samples=1,
                         trace=trace).solve(context="", statement="theorem t : True := by")
     assert record["outcomes"]["D"]
     assert record["budget_spent"] == record["samples"] == 1
@@ -91,7 +91,7 @@ def test_refusals_stop_at_cap_and_log_no_secret(monkeypatch):
 
 def test_driver_recovers_refusal_and_checkpoints_once(tmp_path, monkeypatch):
     from ach.inference import lean_repl
-    from experiments import v21_minif2f as pilot
+    from experiments import pilot_minif2f as pilot
     from experiments.benchmarks.minif2f import MiniF2FTask
 
     calls = []

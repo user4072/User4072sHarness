@@ -24,13 +24,13 @@ Checkpoint names identify the v19 full and v20 allocator-full miniF2F runs with 
 
 Audit-time source SHA-256:
 
-- `ach/proving/harness.py`: `0282e95bcf494cd6d662bfb3998ceee400d2d66b41f644868990725485d934d3`
+- `ach/proving/harness.py`: `086afc5b80aeb8a619964590b20698975191476183789d8f79b1d7c85f68cddf`
 - `ach/proving/allocator.py`: `cecf0c00511c0815626fdc050238a106806133b1a6851c2bdb83ee55ac570696`
 - `ach/proving/decomposer.py`: `31fb3e3bd39cd1ac3eedb0ad60b57bc2dabce5fc539ca3d2e078399c03e62d2a`
 - `ach/proving/dag.py`: `7b466ebc7b8c9181911c00cd41a7feeb04fdbcc2aa72379bc798cd3f8d3519e5`
 - `ach/proving/states.py`: `e098162d6681cadd58dad4768e2265dc8c4738fdf9aa270e5a12b8d2627f83ac`
-- `experiments/v19_minif2f_full.py`: `290572a0908b849fd3517e368e861e9747f4f7936a806668b703d7e17ab55dd2`
-- `experiments/v20_minif2f_gaps.py`: `ae686baed845c49a34322080c12d85fc1ce91fd0cfed66f221148eed1cd838fa`
+- `experiments/skill_reuse_full.py`: `33bbfad4812fe87655d8f0abd67f3d46b2b61ce61e5d7168bd5061cafc344352`
+- `experiments/vision_gaps.py`: `10d939865d5622f03df388b49fe6401ebb4b26cfd639b98176554cf7cce63b5e`
 
 ## Observed terminal outcomes
 
@@ -156,7 +156,7 @@ The following is only a numerical formula check on stored v20 offers, assuming t
 - v19: checked 0 array-order snapshot deltas; 0 decreasing cumulative-count steps, 0 deltas inconsistent with retained direct-only verdicts. Default Beta(2,2) post-theorem p-hat mismatches: 0. Zero checks means unavailable evidence, not a passing chronology check.
 - v20: checked 244 array-order snapshot deltas; 0 decreasing cumulative-count steps, 0 deltas inconsistent with retained direct-only verdicts. Default Beta(2,2) post-theorem p-hat mismatches: 0. Zero checks means unavailable evidence, not a passing chronology check.
 
-`experiments/v19_minif2f_full.py` and `v20_minif2f_gaps.py` store a task-keyed `done` dictionary. Resuming seeds/upserts it; retrying an error replaces its row without moving its insertion position. Tasks are grouped by context. Thus array order is not necessarily execution order, and sorting cumulative counts cannot restore lost events.
+`experiments/skill_reuse_full.py` and `v20_minif2f_gaps.py` store a task-keyed `done` dictionary. Resuming seeds/upserts it; retrying an error replaces its row without moving its insertion position. Tasks are grouped by context. Thus array order is not necessarily execution order, and sorting cumulative counts cannot restore lost events.
 
 Exception records reset samples/tokens to zero and omit partial harness state. Engine counters can still advance; an allocator may already have observed verdicts before an exception. On retry those costs/events need not survive in the retained row. No exact discarded-work estimate is made.
 

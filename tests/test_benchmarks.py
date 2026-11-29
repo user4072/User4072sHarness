@@ -24,7 +24,7 @@ from experiments.benchmarks.bfcl import (
 from experiments.benchmarks.gsm8k import gold_from_solution, load_gsm8k
 from experiments.benchmarks.livebench import load_livebench, score_livebench
 from experiments.benchmarks.mmlu import format_question, load_mmlu
-from experiments.v13_external_benchmark import split_resume, summarize
+from experiments.external_benchmark import split_resume, summarize
 
 
 def test_extract_last_number_plain():

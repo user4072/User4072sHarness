@@ -90,7 +90,7 @@ def run_step(log, name: str, benchmark: str, limit: int, checkpoint: str,
              extra: list[str]) -> bool:
     out = RESULTS / checkpoint
     base = [
-        sys.executable, "-m", "experiments.v13_external_benchmark",
+        sys.executable, "-m", "experiments.external_benchmark",
         "--benchmark", benchmark, "--limit", str(limit), *QWEN_COMMON, *extra,
     ]
     for pass_no in range(1, MAX_PASSES + 1):
