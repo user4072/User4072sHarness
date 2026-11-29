@@ -43,10 +43,8 @@ from ach.inference.dpsk import DpskProverEngine, last_declaration
 from ach.inference.lean_repl import LeanReplVerifier, default_repl_paths
 from ach.io_utils import atomic_write
 from ach.proving.harness import PROMPT_PREFIX
-from ach.proving.syntax import signature_key
 from ach.proving.skeleton import (
     error_body_line,
-    extract_skeleton_body,
     fill_skeleton,
     prefix_bodies,
     raw_reply_text,
@@ -54,6 +52,7 @@ from ach.proving.skeleton import (
     tolerant_body,
     tolerant_code_block,
 )
+from ach.proving.syntax import signature_key
 from experiments.benchmarks.minif2f import MiniF2FTask, load_minif2f
 
 

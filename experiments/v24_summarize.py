@@ -98,8 +98,8 @@ def main() -> int:
         name = n["theorem_name"]
         g = guided.get(name, {})
         gs = g.get("samples") or []
-        l = lift.get(name, {})
-        ls = l.get("samples") or []
+        lift_row = lift.get(name, {})
+        ls = lift_row.get("samples") or []
         p = port.get(name, {})
         nf = child_flags(n)
         rows.append({
@@ -108,8 +108,8 @@ def main() -> int:
             "vacuous": n["n_vacuous"],
             "no_shared_symbol": all(not c.get("shared_symbols")
                                     for c in nf["children"] if c.get("parsed")),
-            "lifted": len(l.get("children") or []),
-            "lift_dropped": len(l.get("dropped") or []),
+            "lifted": len(lift_row.get("children") or []),
+            "lift_dropped": len(lift_row.get("dropped") or []),
             "portfolio_hit": bool(p.get("verified")),
             "portfolio_checks": int(p.get("checks") or 0),
             "offline_have": bool((offline.get(name, {}).get("arm_have_auto") or {}).get("verified")),

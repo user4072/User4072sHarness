@@ -31,6 +31,7 @@ from pathlib import Path
 
 from ach.inference.lean_repl import LeanReplVerifier, default_repl_paths
 from experiments.benchmarks.minif2f import load_minif2f
+
 NEAR = Path("results/v24_composition_nearmisses.json")
 OUT = Path("results/v24_offline_compose.json")
 
@@ -86,7 +87,6 @@ def binder_names(statement: str) -> set[str]:
     head = statement.split(":=", 1)[0]
     names: set[str] = set()
     depth = 0
-    group_start = -1
     stack: list[int] = []
     for i, ch in enumerate(head):
         if ch in "([{":
@@ -239,7 +239,10 @@ def main() -> int:
                 "errors": len(res.errors or []),
             })
 
-        def try_arm(children: list[dict], label: str) -> None:
+        def try_arm(
+            children: list[dict], label: str,
+            row=row, verifier=verifier, n=n,
+        ) -> None:
             if not children:
                 row[label] = {"verified": False, "checks": 0, "reason": "no_children"}
                 return

@@ -81,7 +81,7 @@ def main() -> int:
             # inside repair_variants.
             spent_box = {"value": 0}
 
-            def chk(code: str):
+            def chk(code: str, spent_box=spent_box):
                 spent_box["value"] += 1
                 return verifier.check(code)
 

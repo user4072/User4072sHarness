@@ -28,7 +28,10 @@ from ach.inference.lean_repl import LeanReplVerifier, default_repl_paths
 from ach.io_utils import atomic_write
 from ach.proving.harness import PROMPT_PREFIX
 from ach.proving.skeleton import (
-    fill_skeleton, raw_reply_text, tolerant_body, tolerant_code_block,
+    fill_skeleton,
+    raw_reply_text,
+    tolerant_body,
+    tolerant_code_block,
 )
 from ach.proving.syntax import signature_key
 from experiments.benchmarks.minif2f import load_minif2f

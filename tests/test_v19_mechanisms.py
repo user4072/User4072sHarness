@@ -7,10 +7,9 @@ import json
 from ach.proving.harness import PROMPT_PREFIX, feedback_digest
 from tests.test_proof_harness import (
     CTX,
-    L1,
-    STMT,
     PLAN_REPLY,
     PLANNER_MARKER,
+    STMT,
     RouterEngine,
     ScriptedVerifier,
     _harness,

@@ -16,13 +16,11 @@ from collections import Counter
 
 sys.path.insert(0, ".")
 
-from experiments.benchmarks.minif2f import load_minif2f  # noqa: E402
 from ach.proving.syntax import (  # noqa: E402
     _BODY_SPLIT_RE,
-    _DECL_RE,
     _strip_leading_prose,
-    alpha_normalize,
 )
+from experiments.benchmarks.minif2f import load_minif2f  # noqa: E402
 
 _DECL = re.compile(r"^\s*(?:theorem|lemma)\s+([A-Za-z_][A-Za-z0-9_.']*)")
 

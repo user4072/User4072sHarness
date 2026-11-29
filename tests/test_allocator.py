@@ -31,7 +31,6 @@ from tests.test_proof_harness import (
     _harness,
 )
 
-
 # -- estimation --------------------------------------------------------------
 
 

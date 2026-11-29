@@ -12,7 +12,6 @@ against the original root statement.
 from __future__ import annotations
 
 import json
-import re
 from pathlib import Path
 
 from ach.inference.lean_repl import LeanReplVerifier, default_repl_paths
@@ -49,7 +48,7 @@ def main() -> int:
             cands.append((f"exact:{n}", f"  exact {call}"))
             cands.append((f"simpa:{n}", f"  simpa using {call}"))
             cands.append((f"linarith:{n}", f"  linarith [{call}]"))
-            cands.append((f"omega:{n}", f"  omega"))
+            cands.append((f"omega:{n}", "  omega"))
         cands.append(("simp_all", "  simp_all"))
         checks, hit = 0, None
         for label, body in cands:

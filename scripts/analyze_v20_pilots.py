@@ -1,6 +1,6 @@
 """Read v20 pilot D, D2, B checkpoints and print the three-way comparison."""
-import json
 import io
+import json
 import sys
 from collections import Counter
 
@@ -74,10 +74,18 @@ for r in B:
 # cross-run per-theorem table (D arm)
 print()
 print("Cross-run per-theorem (proved?): name | D2(B,C,D) | B(B,C,D) | D(B,C,D)")
+
+
+def _outcome(o: dict) -> str:
+    return (
+        f"{int(bool(o.get('B')))}/{int(bool(o.get('C')))}"
+        f"/{int(bool(o.get('D')))}"
+    )
+
+
 for rd2, rb, rd in zip(D2, B, D):
     o2, ob, od = rd2["outcomes"], rb["outcomes"], rd["outcomes"]
-    f = lambda o: f"{int(bool(o.get('B')))}/{int(bool(o.get('C')))}/{int(bool(o.get('D')))}"
-    print(f"  {name(rd2):40s} D2={f(o2)}  B={f(ob)}  D={f(od)}")
+    print(f"  {name(rd2):40s} D2={_outcome(o2)}  B={_outcome(ob)}  D={_outcome(od)}")
 
 # domains
 print()

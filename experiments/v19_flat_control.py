@@ -48,9 +48,10 @@ import json
 import math
 import sys
 import time
+from collections.abc import Callable, Iterable
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Callable, Iterable
+from typing import Any
 
 if __package__ in (None, ""):
     # Allow ``python experiments/v19_flat_control.py`` from the repo root.

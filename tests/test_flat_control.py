@@ -9,8 +9,8 @@ import pytest
 
 from ach.core.types import StepStats
 from ach.inference.base import InferenceResult
-from experiments.benchmarks.minif2f import MiniF2FTask
 from experiments import v19_flat_control as fc
+from experiments.benchmarks.minif2f import MiniF2FTask
 
 
 def row(task_id, *, prefix, total, b, c, d, statement=None):
