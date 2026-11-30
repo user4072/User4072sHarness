@@ -22,7 +22,11 @@ dev = ["pytest>=8", "ruff>=0.5"]
 ach = "ach.cli:main"
 
 [tool.setuptools.packages.find]
-include = ["ach*"]
+# experiments/ ships with the wheel because the CLI's benchmark-backed
+# commands (ach prove / ach run) import experiments.benchmarks.*.
+# scripts/ stays repo-only (operator tooling, not a library surface).
+include = ["ach*", "experiments*"]
+namespaces = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

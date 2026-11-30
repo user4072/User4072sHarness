@@ -144,6 +144,20 @@ source .venv/bin/activate
 pip install pytest
 ```
 
+Prebuilt packages (`ach-*.whl` / `ach-*.tar.gz`) are attached to the
+[Releases](../../releases) page:
+
+```sh
+pip install ach-0.1.0-py3-none-any.whl
+ach --version
+```
+
+The wheel ships the harness and the benchmark suite, so `ach run` and
+`ach prove` work from an installed package. Kernel-backed commands
+(`ach verify`, and the actual proof checking inside `ach prove`) need the
+repository checkout with `lean_env/repl` built, because the Lean REPL and
+Mathlib environment are not packaged.
+
 ## Run tests
 
 ```sh
