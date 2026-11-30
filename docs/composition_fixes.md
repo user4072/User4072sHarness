@@ -172,14 +172,24 @@ by `aesop`**. Floor: 3/84 (3.6%) at zero model cost. `aesop` is now the
 last entry of `BASE_TACTICS`; the reported gradient (43.8% / 7.1% /
 2.4%) remains the original 18-tactic instrument for comparability.
 
-**Raw-completion protocol** (`experiments/raw_protocol_probe.py`, 10 of
-20 misses, 73 draws at K=8): the emission hypothesis holds. Raw draws
-carry usable tactic code in **64/73 (88%)**, bare-sorry bodies in 8
-(11%), prose in 1 — against the chat audit's 29/56 blocks (52%), 17/56
-bare sorry (30%), 27/56 no code (48%). **Two of nine previously-missed
-theorems now close** in raw mode at the same K
-(`algebra_apbpcpcageq3_sumaonsqrtapbgeq3onsqrt2`,
-`amc12_2001_p21`). The comparison is unpaired and n is small
-(directional, not significant), but the emission loss — the largest
-single measured failure mode — is recoverable by changing the protocol,
-not the model. The probe continues to the full 20 misses.
+**Raw-completion protocol** (`experiments/raw_protocol_probe.py`, all
+20 sampled misses, 160 draws at K=8) — **complete**:
+
+| measure | chat protocol (audit) | raw completion |
+|---|---|---|
+| usable tactic code | 52% (29/56 draws) | **82.5% (132/160)** |
+| bare-sorry bodies | 30% (17/56) | 16.9% (27/160) |
+| no code at all | **48% (27/56)** | **0.6% (1/160)** |
+| recovered missed theorems at K=8 | 0 (B-arm stream) | **2/20 (10%)** |
+
+The two recoveries are
+`algebra_apbpcpcageq3_sumaonsqrtapbgeq3onsqrt2` (draw 3) and
+`amc12_2001_p21` (draw 8); neither is floor-closable, so the protocol
+recovers theorems the other instruments cannot. The emission loss — the
+largest single measured failure mode — is **confirmed recoverable by
+changing the protocol, not the model**.
+
+Caveats: the chat arm is the stored B stream (unpaired), the recoveries
+are 2/20 (exact McNemar on the discordant pair is p = 0.5 — directional,
+not significant), and a full 84-miss raw pass would cost roughly 40
+GPU-hours at K=8, so the rate is an estimate, not a benchmark.
