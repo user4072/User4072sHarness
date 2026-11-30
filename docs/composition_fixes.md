@@ -161,3 +161,25 @@ Two probes now target the flaws with measured headroom:
 * `experiments/floor_expansion_probe.py` — replays the empty-draft floor
   on the stored misses with an extended tactic portfolio (kernel only,
   no model). The 2/84 floor may be instrument-limited; this measures it.
+
+### Probe results (first readout)
+
+**Floor expansion** (`experiments/floor_expansion_probe.py`, all 84
+misses, kernel only): the base 18-tactic floor closes its known 2; the
+extended portfolio (`push_cast`, `exact_mod_cast`, `polyrith`, `gcongr`,
+`aesop`, ...) adds **one new theorem — `mathd_numbertheory_135`, closed
+by `aesop`**. Floor: 3/84 (3.6%) at zero model cost. `aesop` is now the
+last entry of `BASE_TACTICS`; the reported gradient (43.8% / 7.1% /
+2.4%) remains the original 18-tactic instrument for comparability.
+
+**Raw-completion protocol** (`experiments/raw_protocol_probe.py`, 10 of
+20 misses, 73 draws at K=8): the emission hypothesis holds. Raw draws
+carry usable tactic code in **64/73 (88%)**, bare-sorry bodies in 8
+(11%), prose in 1 — against the chat audit's 29/56 blocks (52%), 17/56
+bare sorry (30%), 27/56 no code (48%). **Two of nine previously-missed
+theorems now close** in raw mode at the same K
+(`algebra_apbpcpcageq3_sumaonsqrtapbgeq3onsqrt2`,
+`amc12_2001_p21`). The comparison is unpaired and n is small
+(directional, not significant), but the emission loss — the largest
+single measured failure mode — is recoverable by changing the protocol,
+not the model. The probe continues to the full 20 misses.

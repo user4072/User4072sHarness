@@ -500,6 +500,12 @@ kernel check against the original statement.
 (it is free) → audit what the protocol emits → finish structured drafts
 → buy structure last.
 
+An expanded hammer (`aesop`, `gcongr`, `polyrith`, ...) closes one more
+miniF2F miss at zero model cost (3/84); the reported gradient uses the
+original 18-tactic instrument for comparability. The protocol audit's
+raw-completion follow-up is at 2 of 9 previously-missed theorems recovered
+at the same K — see [docs/composition_fixes.md](docs/composition_fixes.md).
+
 Reproduce the figures with `.venv/Scripts/python.exe scripts/make_figures.py`;
 the artifact trail and per-experiment commands are documented under `docs/`.
 

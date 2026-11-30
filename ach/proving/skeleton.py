@@ -101,6 +101,10 @@ BASE_TACTICS: tuple[str, ...] = (
     "field_simp",
     "norm_cast",
     "decide",
+    # added after experiments/floor_expansion_probe.py measured it closing
+    # one more miniF2F miss (mathd_numbertheory_135) at zero model cost;
+    # last because it is the slowest check in the list.
+    "aesop",
 )
 
 
