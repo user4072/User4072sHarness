@@ -108,3 +108,22 @@ spend. Neither manufactures proofs — the kernel remains the only judge —
 but both stop the harness from paying for structure the audit already
 showed to be dead. The depth-2 numbers should be re-measured on the
 resumed run before any claim is updated in the paper.
+
+## 6. Live validation (2026-11-30, smoke budget, scratch checkpoint)
+
+Two depth-2 roots were run against the local Goedel-Prover-V2-8B with the
+repaired harness (`results/v24_depth2_smoke.json`, budget 20, node
+samples 2 — a smoke, not a measured experiment):
+
+* `amc12a_2003_p5` — the planner degenerated (two draws, ~400 tokens
+  each, no parseable lemmas); the harness charged both draws honestly and
+  resolved `planner_unhelpful` with no children. This is the known
+  emission failure mode, not a harness defect.
+* `mathd_numbertheory_764` — the planner proposed three children (modular
+  sums over ZMod 7/5/11 for a root about a ZMod-p sum), the relevance
+  gate kept all three (`irrelevant_dropped: 0`), each child received its
+  sampling window, the depth-2 replan was refused by the budget guard,
+  and the run resolved `budget_guard` with exact accounting (19.0 of 20).
+  The children failed on their own merits — kernel-rejected tactic
+  bodies, no interface errors — which is the model-capability frontier,
+  not the repaired interface.
