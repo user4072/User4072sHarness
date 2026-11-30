@@ -514,12 +514,45 @@ checks, mechanical lifts, the relevance spend rule — are documented in
 [docs/composition_fixes.md](docs/composition_fixes.md).
 <!-- ZENODO:DOI -->
 
+## Prover model and measured limits
+
+All proving results above come from one frozen model, run locally. This
+section records what it is and what it measurably cannot do — the limits
+that decided the project's directions.
+
+**Model.** `Goedel-Prover-V2-8B.Q8_0` — Goedel-Prover-V2 (8.2B
+parameters, arXiv:2508.03613), a Lean 4 proof-completion model served by
+local Ollama from a Q8_0 GGUF (~8.8 GB). Sampling uses the official
+settings (temperature 1.0, top_p 0.95, ≤2–4k completion tokens) and the
+official miniF2F protocol (its `dpskcot` chat form) unless a run says
+"raw completion". The model is frozen: nothing here fine-tunes, merges,
+or retrains it — every gain is harness-side organization.
+
+**Measured limits** (each number comes from a checkpointed run under
+`results/`):
+
+| Limit | Evidence | Mitigation tried / remaining |
+|---|---|---|
+| Capability ceiling at K=8 | best-of-8 proves 160/244 miniF2F (65.6%); the model card's 84.6% is at pass@32 | more K is the only known lever; structure adds +5 |
+| Most misses are beyond automation | 81 of the 84 miniF2F misses stay open even under the extended tactic floor | none — capability-limited |
+| Never uses proved lemmas | 0 child citations across 68–102 audited assembly draws; the depth-2 closure verifies with its premises removed | compose note plus lifted, kernel-checked premises — the model still re-proves from scratch |
+| Emission failure under the chat protocol | 48% of failed chat draws contain no code block; 30% are bare `sorry` | raw completion: 82.5% usable code, 0.6% no-code, and 2/20 missed theorems recovered at the same K |
+| Degenerate planner draws | `theorem … := by sorry` pretraining priors; with a `sorry` stop token they truncated to nothing, killing 30% of depth-2 roots in seconds | stop list removed (the parser already drops sorry bodies) |
+| Child goals are as hard as theorems | most proposed auxiliary lemmas fail at 4 samples; depth-2 splits rarely engage | none — capability-limited |
+| Throughput | ~30–110 s per draw; a Mathlib REPL session costs ~1 GB and minutes to load; a full 84-miss K=8 raw pass ≈ 40 GPU-hours | keep K small; probe a miss sample instead of the full set |
+
+**What this means in use.** `ach prove` is a verification-gated sampling
+harness around a modest local prover, not a replacement for a served
+frontier prover. The floor, the finisher, and the emission fix make the
+samples go further; the model itself sets the ceiling.
+
 ## Roadmap
 
-All phases of Section 49 are implemented. Current work: FormalMATH-Bench
-proving runs with the local Goedel prover (v15), finishing the overnight
-API evaluation (MMLU-100 retry, stratified LiveBench-50, topology pilot
-via `scripts/run_api_finish.py`), then packaging and documentation.
+Current work: the harness repairs and protocol findings above. The next
+experiment is a wider raw-completion pass (a 40-miss sub-sample at K=4,
+about 10 GPU-hours) to tighten the recovery-rate estimate; the depth-2
+and composition directions are closed on the evidence in
+[docs/composition_fixes.md](docs/composition_fixes.md).
 
 ## License
 
