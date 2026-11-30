@@ -18,11 +18,22 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+from matplotlib import font_manager
 from matplotlib.patches import FancyArrowPatch, FancyBboxPatch
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "docs" / "figures"
 OUT.mkdir(exist_ok=True)
+
+# Handwriting face (Caveat, OFL — license next to the file). Bundled
+# with the repo so regeneration is identical everywhere; falls back to the
+# default font when the asset is missing (e.g. a bare wheel install).
+FONT_PATH = ROOT / "assets" / "fonts" / "Caveat.ttf"
+if FONT_PATH.exists():
+    font_manager.fontManager.addfont(str(FONT_PATH))
+    HAND_FONT = font_manager.FontProperties(fname=str(FONT_PATH)).get_name()
+else:  # pragma: no cover - defensive fallback
+    HAND_FONT = "DejaVu Sans"
 
 # Palette (Paul Tol muted, CVD-safe).  Threaded across every figure:
 # blue = the finishing layer (floor / draft finishing), orange = the
@@ -37,12 +48,14 @@ NONE = "#DDDDDD"
 INK = "#222222"
 
 # Role-mapped size ladder (§5.2): base / legend+annotations / ticks.
-SIZES = (9, 8, 7)
+# The handwriting face runs visually small, so the ladder sits one step up.
+SIZES = (11, 10, 9)
 
 
 def apply_style() -> None:
     plt.rcParams.update(
         {
+            "font.family": HAND_FONT,
             "font.size": SIZES[0],
             "axes.titlesize": SIZES[0],
             "axes.labelsize": SIZES[0],
@@ -127,6 +140,7 @@ def fig_gradient() -> None:
     lefts = [f + d for f, d in zip(floors, drafts)]
     ax.barh(y, resid, left=lefts, color=NONE, label="residual (beyond both)")
     ax.set_yticks(list(y), labels)
+    ax.tick_params(axis="y", pad=10)  # keep two-line labels off the axis
     ax.set_xlabel("best-of-8 misses (theorems)")
     ax.set_xlim(0, 112)
     ax.margins(x=0.02)
@@ -288,7 +302,7 @@ def fig_funnel() -> None:
         ha="left", va="bottom", fontsize=SIZES[0], fontweight="bold",
     )
     ax.text(
-        0.7775, 0.115,
+        0.7775, 0.055,
         "both conversions are fresh proofs that cite no child",
         ha="center", fontsize=SIZES[2], color=MODEL, style="italic",
     )
