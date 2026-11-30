@@ -7,7 +7,7 @@ test in the repository.
 
 ## 1. The diagnosis
 
-The composition analysis (paper §7.4) measured why `all-children-proved`
+The composition analysis measured why `all-children-proved`
 roots fail. Re-reading the artifacts located the causal chain in the
 *live harness*, not in the offline pipeline:
 
@@ -15,12 +15,12 @@ roots fail. Re-reading the artifacts located the causal chain in the
 | - | ---- | -------- |
 | 1 | Proposed children are kernel-checked with Lean's `autoImplicit` on, so a child that names a parent variable without binding it still compiles — as a fresh implicitly quantified lemma that says nothing about its goal. The DAG then reports "every child PROVED" for a useless structure. | `results/v24_composition_nearmisses.json`: 33 of 53 near-miss children carry `conclusion_shared_symbols == []`; the strict re-check (`results/v24_strict_all.json`) keeps only 84 of 92. |
 | 2 | The repair for #1 existed only offline (`experiments/lift_children.py`): close the child over the parent's binders and replay its proof. 47 of 53 audited children lift cleanly at zero model cost. The live harness never did this. | `results/v24_lift.json` |
-| 3 | The harness spent assembly draws on children whose conclusions share no identifier with the root's conclusion. Composition against such children converted 0 of 17 roots; 24 of the 68 assembly draws the run spent on near-misses went to exactly this class. | paper §7.4 spend rule; `results/v24_composition_summary.json` |
+| 3 | The harness spent assembly draws on children whose conclusions share no identifier with the root's conclusion. Composition against such children converted 0 of 17 roots; 24 of the 68 assembly draws the run spent on near-misses went to exactly this class. | the audited spend rule; `results/v24_composition_summary.json` |
 | 4 | The assembly prompt offered proved children as preceding declarations but never said they were usable — across 102 model draws, zero accepted bodies cited a child. | `results/v24_model_guided.json` (both conversions are fresh proofs that cite no child) |
 | 5 | One planner-draw exception (timeout, transport) aborted the whole root: `LemmaProposer.propose` had no per-draw guard. Three depth-2 roots stalled >900 s on a single draw and were lost with zero samples; one depth-2 row records `samples: 0`. | `experiments/depth2.py` docstring; `results/v24_depth2.json` row `amc12b_2020_p21` |
 | 6 | The depth-2 run stopped after 6 of its 20 roots, and its single closure proposed zero level-2 children and verified without its preamble — a fresh proof in disguise, not a composition. | `results/v24_depth2.json` (6 rows); `results/v24_depth2_ablation.json` (`level2_children: 0`, `cites_premise: []`, `without_preamble_verified: true`) |
 
-The binding constraint the paper names — "what the planner proposes, not
+The binding constraint the analysis names — "what the planner proposes, not
 how it is assembled" — is therefore operationalized as four harness-level
 mechanisms plus one robustness fix.
 
@@ -107,7 +107,7 @@ somewhere useful). The relevance gate removes the measured zero-yield
 spend. Neither manufactures proofs — the kernel remains the only judge —
 but both stop the harness from paying for structure the audit already
 showed to be dead. The depth-2 numbers should be re-measured on the
-resumed run before any claim is updated in the paper.
+resumed run before any claim is updated in the results narrative.
 
 ## 6. Live validation (2026-11-30, smoke budget, scratch checkpoint)
 

@@ -48,13 +48,13 @@ DESCRIPTION = (
 )
 
 FILES = [
+    # local build of the manuscript (not tracked in the repository)
     ROOT / "paper" / "paper.pdf",
-    ROOT / "paper" / "proving_paper_draft.md",
-    ROOT / "paper" / "figures" / "fig1_automation_gradient.png",
-    ROOT / "paper" / "figures" / "fig2_partition.png",
-    ROOT / "paper" / "figures" / "fig3_composition_funnel.png",
-    ROOT / "paper" / "figures" / "fig4_protocol_audit.png",
-    ROOT / "paper" / "figures" / "fig5_minif2f_policies.png",
+    ROOT / "docs" / "figures" / "fig1_automation_gradient.png",
+    ROOT / "docs" / "figures" / "fig2_partition.png",
+    ROOT / "docs" / "figures" / "fig3_composition_funnel.png",
+    ROOT / "docs" / "figures" / "fig4_protocol_audit.png",
+    ROOT / "docs" / "figures" / "fig5_minif2f_policies.png",
 ]
 
 METADATA = {

@@ -1,11 +1,10 @@
-"""Generate the paper's figures from the audited numbers.
+"""Generate the result figures from the audited numbers.
 
-Every number below is copied from paper/proving_paper_draft.md (and its
-LaTeX port paper/paper.tex), where each value was regenerated from the
-result checkpoints under results/.  Provenance comments cite the table
+Every number below is copied from the composition analysis, where each
+value was regenerated from the result checkpoints under results/.  Provenance comments cite the table
 or section each figure panel reproduces.
 
-Output: paper/figures/*.png (300 dpi), used by both the README and the
+Output: docs/figures/*.png (300 dpi), used by the README.
 LaTeX manuscript.
 
 Run:  .venv/Scripts/python.exe scripts/make_figures.py
@@ -22,7 +21,7 @@ import matplotlib.pyplot as plt
 from matplotlib.patches import FancyArrowPatch, FancyBboxPatch
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / "paper" / "figures"
+OUT = ROOT / "docs" / "figures"
 OUT.mkdir(exist_ok=True)
 
 # Palette (Paul Tol muted, CVD-safe).  Threaded across every figure:
@@ -129,13 +128,14 @@ def fig_gradient() -> None:
     ax.barh(y, resid, left=lefts, color=NONE, label="residual (beyond both)")
     ax.set_yticks(list(y), labels)
     ax.set_xlabel("best-of-8 misses (theorems)")
-    ax.set_xlim(0, 92)
+    ax.set_xlim(0, 112)
     ax.margins(x=0.02)
-    # headline shares on the mark (§2.5): the floor's share of misses.
-    for yy, (_, m, f, d) in zip(y, TABLE1):
+    # headline shares sit in whitespace beside each bar (§2.5) — never on
+    # a fill, so no label competes with a bar edge.
+    for yy, (_, m, f, _d) in zip(y, TABLE1):
         share = f / m
         ax.text(
-            f + d + 1.8, yy, f"{share:.1%} automation",
+            m + 1.5, yy, f"{share:.1%} automation",
             va="center", fontsize=SIZES[1], color=FLOOR, fontweight="bold",
         )
     ax.set_title(
@@ -229,7 +229,7 @@ def _arrow(ax, x0, y0, x1, y1):
         FancyArrowPatch(
             (x0, y0), (x1, y1),
             arrowstyle="-|>", mutation_scale=7,
-            color=INK, linewidth=0.8, shrinkA=1, shrinkB=1,
+            color=INK, linewidth=0.8, shrinkA=0, shrinkB=0,
         )
     )
 
@@ -250,29 +250,36 @@ def fig_funnel() -> None:
     ax.set_ylim(0, 1)
     ax.axis("off")
 
-    # Stage 1: the 84 decomposed roots (§7.2 / §7.4 four-way split)
-    _box(ax, 0.01, 0.42, 0.155, 0.18, "84 decomposed\nroots", "#F2F2F2", fs=SIZES[0])
-    _box(ax, 0.24, 0.79, 0.17, 0.13, "5 close", STRUCT)
-    _box(ax, 0.24, 0.545, 0.17, 0.155, "17 all children\nproved, root fails", STRUCT, tc="white")
-    _box(ax, 0.24, 0.32, 0.17, 0.13, "52 lose a child", NONE)
-    _box(ax, 0.24, 0.09, 0.17, 0.13, "10 no proposal", NONE)
+    # Stage 1: the 84 decomposed roots (§7.2 / §7.4 four-way split).
+    # Every arrow keeps a clear gap to both boxes: shafts start after one
+    # box's border and heads stop short of the next box's border.
+    _box(ax, 0.01, 0.42, 0.175, 0.18, "84 decomposed\nroots", "#F2F2F2", fs=SIZES[1])
+    _box(ax, 0.25, 0.79, 0.17, 0.13, "5 close", STRUCT)
+    _box(ax, 0.25, 0.545, 0.17, 0.155, "17 all children\nproved, root fails", STRUCT, tc="white")
+    _box(ax, 0.25, 0.32, 0.17, 0.13, "52 lose a child", NONE)
+    _box(ax, 0.25, 0.09, 0.17, 0.13, "10 no proposal", NONE)
+    # distribution bus: a stub out of the box, a vertical spine, then
+    # horizontal arrows — no shaft touches a box border.
+    _arrow(ax, 0.193, 0.51, 0.205, 0.51)
+    ax.plot([0.210, 0.210], [0.155, 0.855], color=INK, lw=0.8,
+            solid_capstyle="butt")
     for yy in (0.855, 0.6225, 0.385, 0.155):
-        _arrow(ax, 0.167, 0.51, 0.238, yy)
+        _arrow(ax, 0.215, yy, 0.242, yy)
 
     # Stage 2: inside the 17 near-misses (§7.4)
-    _box(ax, 0.475, 0.545, 0.14, 0.155, "53 proved\nchildren", "#F2F2F2")
-    _arrow(ax, 0.412, 0.6225, 0.473, 0.6225)
-    _box(ax, 0.665, 0.735, 0.20, 0.115,
+    _box(ax, 0.485, 0.545, 0.14, 0.155, "53 proved\nchildren", "#F2F2F2")
+    _arrow(ax, 0.448, 0.6225, 0.467, 0.6225)
+    _box(ax, 0.675, 0.735, 0.20, 0.115,
          "33 disconnected by\nimplicit quantification", NONE)
-    _box(ax, 0.665, 0.575, 0.20, 0.115, "47 lift cleanly (89%)", FLOOR, tc="white")
-    _arrow(ax, 0.617, 0.65, 0.663, 0.7925)
-    _arrow(ax, 0.617, 0.61, 0.663, 0.6325)
+    _box(ax, 0.675, 0.575, 0.20, 0.115, "47 lift cleanly (89%)", FLOOR, tc="white")
+    _arrow(ax, 0.648, 0.65, 0.665, 0.7925)
+    _arrow(ax, 0.648, 0.61, 0.665, 0.6325)
 
     # Outcome row: what closes a near-miss root (§7.4)
-    _box(ax, 0.665, 0.36, 0.20, 0.115, "3 composers: 0 of 17", NONE)
-    _box(ax, 0.665, 0.175, 0.20, 0.135, "102 model draws:\n2 of 17", MODEL)
-    _arrow(ax, 0.7675, 0.573, 0.7675, 0.478)
-    _arrow(ax, 0.7675, 0.358, 0.7675, 0.313)
+    _box(ax, 0.675, 0.36, 0.20, 0.115, "3 composers: 0 of 17", NONE)
+    _box(ax, 0.675, 0.175, 0.20, 0.135, "102 model draws:\n2 of 17", MODEL)
+    _arrow(ax, 0.7775, 0.563, 0.7775, 0.488)
+    _arrow(ax, 0.7775, 0.348, 0.7775, 0.323)
 
     ax.text(
         0.01, 1.02,
@@ -281,7 +288,7 @@ def fig_funnel() -> None:
         ha="left", va="bottom", fontsize=SIZES[0], fontweight="bold",
     )
     ax.text(
-        0.765, 0.115,
+        0.7775, 0.115,
         "both conversions are fresh proofs that cite no child",
         ha="center", fontsize=SIZES[2], color=MODEL, style="italic",
     )
@@ -308,16 +315,15 @@ def fig_protocol() -> None:
     ax.set_xticks(x, groups)
     ax.set_ylabel("draws")
     ax.set_ylim(0, 62)
-    # non-overlapping failure composition as a stacked breakdown of the
-    # failed bar (annotated beside it to keep the bar itself comparable)
-    ax.annotate(
+    # non-overlapping failure composition, in whitespace beside the bar:
+    # no leader line, so nothing rides the bar's edge.
+    ax.text(
+        1.44, 56,
         "of the 56 failures:\n"
         "27 contain no code block\n"
         "17 are bare-sorry bodies\n"
         "12 carry real Lean with errors",
-        xy=(1, 56), xytext=(1.42, 47),
-        fontsize=SIZES[1], color=INK,
-        arrowprops=dict(arrowstyle="-", color=INK, lw=0.6),
+        ha="left", va="top", fontsize=SIZES[1], color=INK, linespacing=1.35,
     )
     ax.text(0, 8.6, "7/7", ha="center", fontsize=SIZES[0], fontweight="bold", color=FLOOR)
     ax.text(1, 3.2, "0/56", ha="center", fontsize=SIZES[0], fontweight="bold", color=INK)

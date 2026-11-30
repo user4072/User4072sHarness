@@ -61,18 +61,15 @@ FILES = [
     "tests/test_minif2f_dpsk.py",
     "tests/test_formalmath_allocation.py",
     "tests/test_benchmark_formalmath.py",
-    "tests/test_splice_proving_paper.py",
     # scripts (proving-related only)
     "scripts/audit_proving_results.py",
-    "scripts/splice_proving_paper.py",
     "scripts/run_formalmath_full.py",
     "scripts/run_minif2f_pilot.sh",
-    "scripts/run_v18_pilot_detached.ps1",
+    "scripts/run_minif2f_pilot_detached.ps1",
     # top level
     "pyproject.toml",
     "LICENSE",
     "README.md",
-    "paper/proving_paper_draft.md",
 ]
 
 

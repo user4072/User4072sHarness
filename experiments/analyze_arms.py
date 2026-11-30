@@ -1,6 +1,6 @@
 """analysis: B (pass@8) vs D (proof DAG) vs S (kernel salvage).
 
-Builds the comparable table the paper needs.  S is B plus the
+Builds the comparable results table.  S is B plus the
 kernel-guided salvage of already-drawn completions, so its inference
 cost is *identical* to B: no new model draws, only kernel checks on
 drafts that were already paid for.  Every acceptance is a whole-

@@ -20,8 +20,8 @@ Source-of-truth rules:
 - Arms reuse :func:`experiments.proof_dag.summarize` so numbers
   match the per-arm reports exactly.
 - ``partial`` is true while any loaded run still has error records or
-  fewer records than its expected size; the paper splice refuses
-  partial analyses.
+  fewer records than its expected size; the analysis refuses
+  partial inputs.
 
 Run from the repo root:
 

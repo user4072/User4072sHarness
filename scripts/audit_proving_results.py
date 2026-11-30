@@ -2,7 +2,7 @@
 
 Recomputes all arm rates, sample counts, token totals, and DAG-path
 statistics directly from the checkpoint JSONs (never from prose), so the
-paper and README cite numbers that are regenerated on demand:
+README cites numbers that are regenerated on demand:
 
     .venv/Scripts/python.exe scripts/audit_proving_results.py
 

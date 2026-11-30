@@ -223,10 +223,6 @@ context loads take seconds to minutes.
 - `results/` — released per-theorem checkpoints (streams, DAGs, paths,
   budgets, tokens); every number in the README recomputes from these
 - `scripts/audit_proving_results.py` — regenerate the results inventory
-- `scripts/splice_proving_paper.py` — fill the paper draft's result
-  sections from checkpoints
-- `paper/proving_paper_draft.md` — the paper draft (result sections
-  regenerate from checkpoints, never hand-typed)
 
 ## License
 

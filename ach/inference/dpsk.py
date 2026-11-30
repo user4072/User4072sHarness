@@ -152,7 +152,7 @@ class DpskProverEngine(InferenceEngine):
 
     Sampling matches the Goedel-Prover-V2 inference server:
     temperature 1.0, top-p 0.95, no seed; ``num_predict`` is the output
-    cap (the paper's first-round cap is 30k — most proofs are far
+    cap (the first-round cap is 30k — most proofs are far
     shorter) and ``num_ctx`` must cover prompt + plan + proof.
     """
 

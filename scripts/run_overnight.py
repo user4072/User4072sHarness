@@ -1,4 +1,4 @@
-"""Sequential overnight benchmark runs for the harness paper evaluation.
+"""Sequential overnight benchmark runs for the harness benchmark evaluation.
 
 Runs GSM8K-100 (resume) -> MMLU-100 -> BFCL-50 -> LiveBench-50 against the
 TokenRouter endpoint, one at a time (they share one 10 req/min quota). Every

@@ -238,14 +238,14 @@ theorem (growth curve), cumulative reuses, feedback injections.
      2nd sample on, never in `check_code`, never in direct-phase
      prompts (A/B/C purity), flag off → absent.
    - ledger: skill hits and feedback tokens charged.
-5. Paper: v19 is the *follow-up* result set; the current paper keeps
+5. Results: v19 is the *follow-up* result set; the report keeps
    v15-v18. If v19-full shows reuse/repair signal, it becomes the
-   second paper's headline with the H1-H8 scorecard from the spec.
+   second report's headline with the H1-H8 scorecard from the spec.
 
 ## 8. Launch plan (blocked on v18 retry arm)
 
 1. Retry arm completes → run `scripts/compare_planner_arms.py`, splice
-   the paper with the retry arm, commit the ablation table.
+   the report with the retry arm, commit the ablation table.
 2. Implement checklist (§7) with tests; full suite green.
 3. Launch v19-full detached; ablations follow sequentially
    (another chain script, GPU never doubles up).

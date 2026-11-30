@@ -2,7 +2,7 @@
 
 The DAG arm (D) spends extra samples *after* the shared direct prefix:
 structural child/assembly windows on some theorems, and nothing on others.
-This experiment asks the question the paper's discussion leaves open: with
+This experiment asks the question the discussion leaves open: with
 the same number of extra samples spent flat, would the same theorems be
 proved?
 
@@ -15,7 +15,7 @@ Arm E is defined per theorem, against a source v18/v19 checkpoint:
                          success. The prefix is shared and already paid,
                          so it is not redrawn.
 
-Samples are the paper's cost currency. Planner calls are not matched:
+Samples are the cost currency. Planner calls are not matched:
 E receives fewer model calls than D whenever D bought plans, which makes
 the control conservative for the structural arm. Tokens burned by E's
 extra samples are reported next to D's structural sample count.
@@ -92,7 +92,7 @@ def select_rows(rows: Iterable[dict], *, only_repairs: bool) -> list[dict]:
 
 
 def mcnemar_exact(only_a: int, only_b: int) -> float:
-    """Two-sided exact binomial p for discordant counts (same as the paper)."""
+    """Two-sided exact binomial p for discordant counts (same as the reported analysis)."""
     n = only_a + only_b
     if n == 0:
         return 1.0

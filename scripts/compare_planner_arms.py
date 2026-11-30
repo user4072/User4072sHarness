@@ -202,7 +202,7 @@ def render_text(result: dict, k_direct: int) -> str:
 
 
 def render_md(result: dict, k_direct: int) -> str:
-    """A paste-ready markdown block for the paper's ablation section."""
+    """A paste-ready markdown block for the results section."""
     p, r = result["pilot_summary"], result["retry_summary"]
     n = result["n_flips"]
     md = [
