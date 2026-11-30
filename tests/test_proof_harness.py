@@ -16,7 +16,7 @@ from ach.proving.harness import PROMPT_PREFIX, ProofHarness
 from ach.proving.library import LemmaLibrary
 
 CTX = "import Mathlib\n\n"
-STMT = "theorem main_thm : P := by"
+STMT = "theorem main_thm : P n := by"
 L1 = "theorem aux_1 : forall n : Nat, n + 0 = n := by\n  exact Nat.add_zero"
 L2 = "lemma helper_two : 1 = 1 := by rfl"
 PLAN_REPLY = '{"lemmas": %s}' % json.dumps([L1, L2])
@@ -278,7 +278,7 @@ def test_reproposed_lemma_merges_into_existing_node():
 def test_lemma_restating_the_goal_is_dropped_not_linked():
     """A proposed lemma identical to its own ancestor would be a cycle."""
     restated = '{"lemmas": %s}' % json.dumps(
-        ["theorem dup_of_root : P := by\n  exact whatever"]
+        ["theorem dup_of_root : P n := by\n  exact whatever"]
     )
     engine = RouterEngine([restated], ["x", "x"])
     verifier = ScriptedVerifier(lambda code: False)
@@ -364,7 +364,7 @@ def test_premise_channel_offers_are_counted():
     # offered to a similar open goal and every offer is counted, so an
     # ablation can tell a silent channel from a useless one.
     l1 = "theorem aux_1 : forall n : Nat, n + 0 = n := by\n  exact Nat.add_zero"
-    l2 = "theorem aux_2 : forall m : Nat, m * 1 = m := by\n  exact Nat.mul_one"
+    l2 = "theorem aux_2 : forall n : Nat, n * 1 = n := by\n  exact Nat.mul_one"
     plan = json.dumps({"lemmas": [l1, l2]})
 
     def run(threshold: float) -> dict:

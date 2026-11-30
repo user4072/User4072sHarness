@@ -142,6 +142,22 @@ def main() -> int:
         "planner draw in this arm is <~100 s)",
     )
     parser.add_argument("--check-timeout", type=float, default=300.0)
+    parser.add_argument(
+        "--strict-children", action=argparse.BooleanOptionalAction, default=True,
+        help="check depth>=1 declarations under autoImplicit false",
+    )
+    parser.add_argument(
+        "--auto-lift", action=argparse.BooleanOptionalAction, default=True,
+        help="mechanically lift a strict-failed child over the parent's binders",
+    )
+    parser.add_argument(
+        "--relevance-gate", action=argparse.BooleanOptionalAction, default=True,
+        help="drop proposals whose conclusion shares no symbol with the goal",
+    )
+    parser.add_argument(
+        "--compose-note", action=argparse.BooleanOptionalAction, default=True,
+        help="tell the completer the proved lemmas are available",
+    )
     args = parser.parse_args()
 
     out_path = Path(args.output)
@@ -228,8 +244,13 @@ def main() -> int:
                     library=None,
                     proposer=LemmaProposer(
                         planner_engine, max_width=args.max_width,
-                        tries=args.planner_tries),
+                        tries=args.planner_tries,
+                        catch_draw_errors=True),
                     error_feedback=True,
+                    strict_children=args.strict_children,
+                    auto_lift=args.auto_lift,
+                    relevance_gate=args.relevance_gate,
+                    compose_note=args.compose_note,
                 )
                 try:
                     record = harness.solve(

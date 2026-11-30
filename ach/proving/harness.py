@@ -36,6 +36,11 @@ from ach.core.energy import energy
 from ach.inference.base import InferenceEngine
 from ach.inference.lean_repl import LeanReplVerifier
 from ach.proving.allocator import EnergyAllocator
+from ach.proving.binders import (
+    AUTO_IMPLICIT_OFF,
+    lift_child,
+    shares_symbols,
+)
 from ach.proving.dag import NodeStatus, ProofDAG, ProofNode
 from ach.proving.decomposer import LemmaProposer
 from ach.proving.library import LemmaLibrary
@@ -54,6 +59,18 @@ from ach.topology.similarity import similarity
 # Same official completion prompt as experiments.benchmarks.formalmath;
 # duplicated here so the ach package does not import from experiments.
 PROMPT_PREFIX = "\nComplete the following Lean 4 code:\n```lean4\n"
+
+# Assembly prompt note (the composition audit's mechanism): proved children
+# were offered as preceding declarations but never cited -- 102 model draws
+# produced zero child citations. The comment tells the completer the lemmas
+# are real, named, and meant to be used; it rides in the prompt only and is
+# never part of the checked code.
+COMPOSE_NOTE = (
+    "-- The lemmas above are already proved and kernel-checked.  Use one\n"
+    "-- with its name when it applies (e.g. `exact thm_aux1 ...`).  Ignore\n"
+    "-- any lemma that does not apply: prove the theorem directly then.\n"
+    "-- Do not restate or reprove the lemmas.\n"
+)
 
 
 def feedback_digest(errors: list[str], *, cap: int = 3, width: int = 200) -> str:
@@ -101,6 +118,10 @@ class ProofHarness:
         library_similarity: float = 0.0,
         error_feedback: bool = False,
         allocator: EnergyAllocator | None = None,
+        strict_children: bool = True,
+        auto_lift: bool = True,
+        relevance_gate: bool = True,
+        compose_note: bool = True,
     ):
         if k_direct < 1:
             raise ValueError("k_direct must be at least 1")
@@ -154,6 +175,27 @@ class ProofHarness:
         # own default matches this harness's default). None preserves the
         # v19 fixed policy exactly.
         self.allocator = allocator
+        # Composition-audit repairs (the depth/children bottleneck).  With
+        # ``autoImplicit`` on, a proposed child that mentions a parent
+        # variable without binding it still compiles --- as a fresh
+        # implicitly quantified lemma that says nothing about its goal (33
+        # of 53 audited near-miss children were disconnected this way).
+        # ``strict_children`` checks every non-root declaration under
+        # ``autoImplicit false`` (scoped per check), so disconnection
+        # becomes a kernel error instead of a false "PROVED".
+        # ``auto_lift`` answers those errors mechanically: the child is
+        # closed over the parent's binders and its proof replayed after the
+        # matching ``intro`` (47 of 53 audited children lift cleanly, at
+        # zero model cost; the kernel still judges the replay).  The
+        # ``relevance_gate`` drops proposals whose conclusion shares no
+        # identifier with the parent's conclusion (measured: 0 conversions
+        # from irrelevant children, 24 wasted assembly draws), and
+        # ``compose_note`` tells the completer the proved lemmas are there
+        # to be used (102 audited draws cited none).
+        self.strict_children = strict_children
+        self.auto_lift = auto_lift
+        self.relevance_gate = relevance_gate
+        self.compose_note = compose_note
 
     # -- public API -------------------------------------------------------
 
@@ -196,6 +238,8 @@ class ProofHarness:
             "skill_sources": [],
             "feedback_uses": 0,
             "node_errors": {},
+            "irrelevant_dropped": 0,
+            "lifted_children": 0,
             "sm": sm,
             "sig_index": sig_index,
         }
@@ -219,6 +263,8 @@ class ProofHarness:
             "tokens": 0,
             "plan_calls": 0,
             "merges": 0,
+            "irrelevant_dropped": 0,
+            "lifted_children": 0,
             "budget_spent": 0.0,
             "guards": [],
             "states": sm.report(),
@@ -520,6 +566,10 @@ class ProofHarness:
         state["plan_calls"] += self.proposer.last_draws
         if not lemmas:
             return None
+        if self.relevance_gate:
+            lemmas = self._filter_relevant(lemmas, node, state)
+            if not lemmas:
+                return None
         # Section 26 merge / Section 9.2 similarity edges: a proposed lemma
         # restating an existing node's proposition links to that node instead
         # of being sampled again. Self-, ancestor-, and descendant-links are
@@ -558,6 +608,37 @@ class ProofHarness:
             merged=state["merges"],
         )
         return children
+
+    def _filter_relevant(
+        self, lemmas: list[str], node: ProofNode, state: dict[str, Any]
+    ) -> list[str]:
+        """Drop proposals whose conclusion shares no parent-conclusion symbol.
+
+        The audited spend rule (composition near-miss analysis): irrelevant
+        children converted zero of seventeen roots, so their sampling and
+        assembly windows are refused, not spent.  Partial drops are counted;
+        a round that is entirely irrelevant returns an empty list and the
+        decomposition attempt ends here --- the planning draws stay charged,
+        because they were spent.
+        """
+        relevant = [
+            lemma for lemma in lemmas if shares_symbols(lemma, node.statement)
+        ]
+        dropped = len(lemmas) - len(relevant)
+        if dropped:
+            state["sm"].guard("irrelevant_children", node.id)
+            state["guards"].append("irrelevant_children")
+        state["irrelevant_dropped"] = (
+            state.get("irrelevant_dropped", 0) + dropped
+        )
+        return relevant
+
+    def _parent_statement(self, dag: ProofDAG, node: ProofNode) -> str | None:
+        """The declaration of ``node``'s immediate parent, if any."""
+        if node.id == "root" or "." not in node.id:
+            return None
+        parent = dag.nodes.get(node.id.rsplit(".", 1)[0])
+        return parent.statement if parent is not None else None
 
     def _ancestors(self, dag: ProofDAG, node: ProofNode) -> list[ProofNode]:
         """The chain root -> ... -> parent of ``node`` (deps point downward)."""
@@ -655,8 +736,15 @@ class ProofHarness:
             # an ablation can tell a silent channel from a useless one.
             state["premise_offers"] += max(0, len(blocks) - _hits)
             blocks = [*blocks, *dag.dep_proofs(node)]
-            code = join_declarations([*blocks, node.statement])
+            code = join_declarations([*blocks, self._strict_stmt(node)])
             if self.verifier.check(code).verified:
+                node.status = NodeStatus.PROVED
+                node.proof_text = code
+                self._consolidate(context, node, record)
+                return
+            lifted = self._attempt_lift(dag, node, node.statement, state)
+            if lifted is not None:
+                code = join_declarations([*blocks, lifted])
                 node.status = NodeStatus.PROVED
                 node.proof_text = code
                 self._consolidate(context, node, record)
@@ -670,6 +758,25 @@ class ProofHarness:
         if lib_hits:
             state["library_hits"] += lib_hits
         state["premise_offers"] += max(0, len(extras) - lib_hits)
+        # The audited spend rule: composition against children whose
+        # conclusions share no identifier with this goal's conclusion
+        # converted zero of seventeen near-miss roots, so refuse the window
+        # instead of buying it (the planner's draws are already spent).
+        if (
+            self.relevance_gate
+            and node.deps
+            and not any(
+                dep in dag.nodes
+                and shares_symbols(
+                    dag.nodes[dep].statement, node.statement
+                )
+                for dep in node.deps
+            )
+        ):
+            sm.guard("irrelevant_children", node.id)
+            state["guards"].append("irrelevant_children")
+            node.status = NodeStatus.FAILED
+            return
         if deps or extras:
             sm.begin_compose(node_id=node.id, premises=len(deps) + len(extras))
         # The completer must see the proved lemmas it may reference: they are
@@ -705,15 +812,33 @@ class ProofHarness:
             if self.error_feedback and node_errors:
                 prompt += feedback_digest(node_errors)
                 state["feedback_uses"] += 1
+            if self.compose_note and (deps or extras):
+                prompt += COMPOSE_NOTE
             prompt += prefix
             completion, tokens = self._sample(prompt)
             state["tokens"] += tokens
             node.samples_spent += 1
             state["samples"] += 1
             check_code = join_declarations(
-                [*extras, *deps, node.statement + completion]
+                [*extras, *deps, self._strict_stmt(node) + completion]
             )
             check = self.verifier.check(check_code)
+            if not check.verified:
+                # The strict check is the primary verdict; the mechanical
+                # lift is the repair channel for a child that failed it by
+                # mentioning parent variables without binding them.
+                lifted = self._attempt_lift(
+                    dag, node, node.statement + completion, state
+                )
+                if lifted is not None:
+                    node.status = NodeStatus.PROVED
+                    node.proof_text = join_declarations(
+                        [*extras, *deps, lifted]
+                    )
+                    self._consolidate(context, node, record)
+                    if self.allocator is not None:
+                        self.allocator.observe(node.id, True)
+                    return
             if self.allocator is not None:
                 # Every structural kernel verdict trains the estimate —
                 # successes included. The free verbatim-body check above
@@ -727,6 +852,51 @@ class ProofHarness:
             if self.error_feedback:
                 node_errors.extend(check.errors or ["kernel check failed"])
         node.status = NodeStatus.FAILED
+
+    def _strict_stmt(self, node: ProofNode) -> str:
+        """The node declaration, strictness-scoped when the flag applies.
+
+        ``set_option ... in`` binds the option to exactly this command, so
+        the shared REPL session never inherits it.  The root keeps the
+        benchmark's own checking semantics; children — internal structure —
+        cannot silently quantify over fresh names.
+        """
+        if self.strict_children and node.depth >= 1:
+            return f"{AUTO_IMPLICIT_OFF}\n{node.statement}"
+        return node.statement
+
+    def _attempt_lift(
+        self,
+        dag: ProofDAG,
+        node: ProofNode,
+        full_child_stmt: str,
+        state: dict[str, Any],
+    ) -> str | None:
+        """Mechanically close a failed child over its parent's binders.
+
+        Returns the kernel-checkable lifted block (strict prefix + lifted
+        declaration), or ``None`` when there is no parent, the heads do not
+        parse, or the kernel rejects the replay.  A success also replaces
+        ``node.statement`` with the lifted, connection-preserving form so
+        every later composition sees the child the way the kernel accepted
+        it.
+        """
+        if not self.auto_lift or node.depth < 1:
+            return None
+        parent = self._parent_statement(dag, node)
+        if parent is None:
+            return None
+        lifted = lift_child(parent, full_child_stmt, node.id)
+        if lifted is None:
+            return None
+        code = f"{AUTO_IMPLICIT_OFF}\n{lifted}"
+        check = self.verifier.check(code)
+        if not check.verified:
+            return None
+        node.statement = lifted
+        node.lifted = True
+        state["lifted_children"] = state.get("lifted_children", 0) + 1
+        return code
 
     def _consolidate(
         self, context: str, node: ProofNode, record: dict[str, Any]
@@ -847,6 +1017,8 @@ class ProofHarness:
                 "tokens": state["tokens"],
                 "plan_calls": state["plan_calls"],
                 "merges": state["merges"],
+                "irrelevant_dropped": state["irrelevant_dropped"],
+                "lifted_children": state["lifted_children"],
                 "library_hits": state["library_hits"],
                 "premise_offers": state["premise_offers"],
                 "skill_reuses": state["skill_reuses"],

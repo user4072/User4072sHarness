@@ -461,6 +461,10 @@ kernel check against the original statement.
 Reproduce the figures with `.venv/Scripts/python.exe scripts/make_figures.py`;
 the artifact trail and per-experiment commands are in the paper's
 appendix. Paper PDF: `pdflatex paper.tex` (twice) inside `paper/`.
+
+The harness repairs motivated by the composition audit — strict child
+checks, mechanical lifts, the relevance spend rule — are documented in
+[docs/composition_fixes.md](docs/composition_fixes.md).
 <!-- ZENODO:DOI -->
 
 ## Roadmap

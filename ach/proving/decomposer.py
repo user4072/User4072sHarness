@@ -259,6 +259,7 @@ class LemmaProposer:
         min_width: int = 2,
         budget: float | None = None,
         tries: int = 1,
+        catch_draw_errors: bool = False,
     ):
         if max_width < 2:
             raise ValueError("max_width must be at least 2")
@@ -271,6 +272,12 @@ class LemmaProposer:
         self.min_width = min_width
         self.budget = budget
         self.tries = tries
+        # False propagates engine exceptions to the caller (the controller
+        # and the pilot journal own their abort traces).  True treats a
+        # failed draw as a charged miss and continues under the tries cap:
+        # in the depth-2 arm three planner stalls lost whole theorems with
+        # zero samples before this existed.
+        self.catch_draw_errors = catch_draw_errors
         self.last_tokens = 0
         self.last_draws = 0
 
@@ -323,7 +330,18 @@ class LemmaProposer:
         for _ in range(self.tries):
             if before_draw is not None and not before_draw():
                 break
-            result = self.engine.infer(prompt, budget=self.budget)
+            try:
+                result = self.engine.infer(prompt, budget=self.budget)
+            except Exception:
+                if not self.catch_draw_errors:
+                    raise
+                # A timeout or transport failure consumes the paid draw but
+                # must not abort the whole root (opt-in; see
+                # ``catch_draw_errors``).  The draw is counted --- it was
+                # charged through ``before_draw`` --- and the next try
+                # proceeds under the same tries cap.
+                self.last_draws += 1
+                continue
             self.last_tokens += result.stats.total_tokens
             self.last_draws += 1
             if _extract_json_lemmas(result.text) is not None:

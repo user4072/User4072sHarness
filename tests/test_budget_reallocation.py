@@ -11,7 +11,7 @@ from tests.test_proof_harness import (
     _harness,
 )
 
-OTHER = "theorem other_thm : P := by"
+OTHER = "theorem other_thm : P n := by"
 NEAR = "theorem near_thm : Q := by"
 
 

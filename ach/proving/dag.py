@@ -45,6 +45,7 @@ class ProofNode:
     proof_text: str = ""  # the kernel-accepted self-contained declaration block
     samples_spent: int = 0
     tokens: int = 0
+    lifted: bool = False  # mechanically closed over the parent's binders
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -55,6 +56,7 @@ class ProofNode:
             "status": self.status.value,
             "samples_spent": self.samples_spent,
             "tokens": self.tokens,
+            "lifted": self.lifted,
         }
 
     @classmethod

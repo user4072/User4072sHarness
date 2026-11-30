@@ -302,6 +302,12 @@ class PilotHarness(ProofHarness):
                            tokens=self.proposer.last_tokens)
             children = []
             deps = []
+            if self.relevance_gate:
+                # The audited spend rule, applied to the pilot's own
+                # proposal path: composition against children whose
+                # conclusions share no symbol with the parent converted
+                # zero of seventeen near-miss roots.
+                lemmas = self._filter_relevant(lemmas, node, state)
             for lemma in lemmas[:width]:
                 key = signature_key(lemma)
                 existing = state["sig_index"].get(key) if key else None

@@ -24,10 +24,10 @@ Checkpoint names identify the v19 full and v20 allocator-full miniF2F runs with 
 
 Audit-time source SHA-256:
 
-- `ach/proving/harness.py`: `086afc5b80aeb8a619964590b20698975191476183789d8f79b1d7c85f68cddf`
+- `ach/proving/harness.py`: `bbcdf9e949da165f9844e61cd7bf8b2f6bf4eec203a77416e491cce6e0f9b3b8`
 - `ach/proving/allocator.py`: `cecf0c00511c0815626fdc050238a106806133b1a6851c2bdb83ee55ac570696`
-- `ach/proving/decomposer.py`: `31fb3e3bd39cd1ac3eedb0ad60b57bc2dabce5fc539ca3d2e078399c03e62d2a`
-- `ach/proving/dag.py`: `7b466ebc7b8c9181911c00cd41a7feeb04fdbcc2aa72379bc798cd3f8d3519e5`
+- `ach/proving/decomposer.py`: `953d81415c4528fdbcef56df85ee4ee414ff6956961165ed0f8226700349b446`
+- `ach/proving/dag.py`: `ea2c43f550bb2f84dd109d3527fa96739728083dc33b7685ba3fdb9ff07a0090`
 - `ach/proving/states.py`: `e098162d6681cadd58dad4768e2265dc8c4738fdf9aa270e5a12b8d2627f83ac`
 - `experiments/skill_reuse_full.py`: `33bbfad4812fe87655d8f0abd67f3d46b2b61ce61e5d7168bd5061cafc344352`
 - `experiments/vision_gaps.py`: `10d939865d5622f03df388b49fe6401ebb4b26cfd639b98176554cf7cce63b5e`
