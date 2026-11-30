@@ -101,5 +101,5 @@ def test_renders_produce_reports():
     md = render_md(result, 8)
     assert "### Planner ablation" in md
     assert "| single-draw planner |" in md
-    assert "| retry planner (tries=3, stop=sorry) |" in md
+    assert "| retry planner (tries=3) |" in md
     assert "`t1`" in md

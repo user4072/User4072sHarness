@@ -214,7 +214,7 @@ def render_md(result: dict, k_direct: int) -> str:
         f" | {p['pass_at_k_fixed']:.3f} | {p['pass_at_k_adaptive']:.3f}"
         f" | {p['pass_at_dag']:.3f} | {p['dag_repairs']}"
         f" | {result['tokens']['pilot']:,} |",
-        f"| retry planner (tries=3, stop=sorry) | {r['theorems']}"
+        f"| retry planner (tries=3) | {r['theorems']}"
         f" | {r['pass_at_1']:.3f} | {r['pass_at_k_fixed']:.3f}"
         f" | {r['pass_at_k_adaptive']:.3f} | {r['pass_at_dag']:.3f}"
         f" | {r['dag_repairs']} | {result['tokens']['retry']:,} |",

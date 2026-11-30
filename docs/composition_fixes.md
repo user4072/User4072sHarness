@@ -127,3 +127,37 @@ samples 2 — a smoke, not a measured experiment):
   The children failed on their own merits — kernel-rejected tactic
   bodies, no interface errors — which is the model-capability frontier,
   not the repaired interface.
+
+## 7. Depth-2 verdict and the flaws it exposed (2026-11-30)
+
+The repaired depth-2 arm ran 10 of its 14 roots at full protocol before
+being stopped (`results/v24_depth2_repaired.json`; the six pre-repair
+rows live in `results/v24_depth2.json`). Result: **1 closure in 10**
+(`amc12a_2003_p5`), and the ablation shows that closure is a fresh proof
+— it verifies without the lifted preamble and cites no child. The
+composition hypothesis is unsupported even with a correct interface.
+
+The run did expose concrete flaws, which is its lasting value:
+
+| # | Flaw | Evidence |
+|---|------|----------|
+| F1 | Planner emission degenerates and the draw is truncated to nothing | 3 of 10 roots died in <10 s with `planner_unhelpful`: 571/1182/1269 total tokens across 1-3 draws (~200-400 tokens per draw, against 20-40 k when the planner works). Root cause: the planner engine's `stop=["sorry"]` — the model's sorry pretraining prior triggers the stop token and cuts the reply to an empty fragment. **Fixed**: the stop list was removed from all seven planner constructions; the parser already drops sorry-bodied lemmas, so the stop token only destroyed draws. |
+| F2 | Assembly never cites proved children | Two roots with 4 of 5 children PROVED still failed their root (`induction_pord1p1on2powklt5on2`, `amc12a_2020_p4`); the one closure cites nothing. This is model behavior, not interface: the compose note, lifted entries, and kernel-valid premises are all in the prompt. |
+| F3 | Child goals are as hard as the theorem | Children failed in most rows (`mathd_numbertheory_764`: 5 of 6 nodes FAILED at budget 36). A child is a new theorem; the frozen 8B prover cannot write it more often than the root. |
+| F4 | The depth-2 budget is undersized | Several roots exhausted the 36-unit budget mid-DAG (`resolve=budget_guard`), so the arm undercounts what depth 2 could do with more samples per root. |
+
+**Consequence.** The depth/children direction is closed as an accuracy
+lever. The machinery stays (it is correct and cheap), but no further
+structural work is justified by these numbers.
+
+## 8. Handoff: what is being measured instead
+
+Two probes now target the flaws with measured headroom:
+
+* `experiments/raw_protocol_probe.py` — samples stored misses in the
+  model's native raw-completion mode (identity template). The chat
+  protocol wasted 27 of 56 failed draws on no code block; this measures
+  whether the emission, not the model, is the loss.
+* `experiments/floor_expansion_probe.py` — replays the empty-draft floor
+  on the stored misses with an extended tactic portfolio (kernel only,
+  no model). The 2/84 floor may be instrument-limited; this measures it.

@@ -195,7 +195,7 @@ def _default_engines(args: argparse.Namespace) -> tuple[Any, Any]:
         model=model, base_url=base, response_format=None,
         num_predict=args.num_predict, timeout=args.planner_timeout,
         extra_payload={"template": "{{ .Prompt }}", "keep_alive": "60m"},
-        temperature=1.0, top_p=0.95, stop=["sorry"],
+        temperature=1.0, top_p=0.95, stop=None,  # parser drops sorry bodies; stopping at 'sorry' truncated degenerate draws to nothing
         connection_retries=3,
     )
     return engine, planner

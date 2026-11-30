@@ -364,7 +364,7 @@ def live_runner(args):
             model=args.model, base_url=args.base_url, response_format=None,
             num_predict=args.planner_predict, timeout=args.timeout,
             extra_payload={"template": "{{ .Prompt }}", "keep_alive": "60m"},
-            temperature=1.0, top_p=0.95, stop=["sorry"],
+            temperature=1.0, top_p=0.95, stop=None,  # parser drops sorry bodies; stopping at 'sorry' truncated degenerate draws to nothing
             connection_retries=args.connection_retries, on_connection_retry=connection_retry,
         )
         harness = PilotHarness(

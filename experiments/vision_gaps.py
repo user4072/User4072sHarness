@@ -356,7 +356,9 @@ def main() -> int:
             extra_payload={"template": "{{ .Prompt }}", "keep_alive": "60m"},
             temperature=1.0,
             top_p=0.95,
-            stop=["sorry"],
+            # no stop list: the parser drops sorry bodies, and stopping at
+            # 'sorry' truncated degenerate planner draws to nothing
+            stop=None,
         )
         return ProofHarness(
             engine,
