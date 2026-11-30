@@ -116,7 +116,7 @@ def render_markdown(
 ) -> str:
     """Render the full run report as Markdown."""
     out: list[str] = []
-    out.append(f"# ACH benchmark report: {meta.get('benchmark')} on {meta.get('model')}")
+    out.append(f"# Harness benchmark report: {meta.get('benchmark')} on {meta.get('model')}")
     out.append("")
     out.append(
         f"Generated {time.strftime('%Y-%m-%d %H:%M:%S')} | "

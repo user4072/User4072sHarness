@@ -1,6 +1,6 @@
 """Extract the proving-focused subset of this repo into a standalone repo.
 
-The focused repo is the theorem-proving half of ACH: the proof-DAG
+The focused repo is the theorem-proving half of the harness: the proof-DAG
 harness over a frozen Lean 4 prover, its experiments (v15-v18), its
 tests, and the checkpoints that make every published number
 recomputable. The general-harness half (multi-agent, topology, API
@@ -309,7 +309,7 @@ def patch_init_docstring(dest: Path) -> None:
     """Reframe the package docstring for the focused repo."""
     path = dest / "ach" / "__init__.py"
     path.write_text(
-        '"""Proving-focused extraction of the Adaptive Cognitive Harness:\n'
+        '"""Proving-focused extraction of the Harness:\n'
         "a verification-gated proof-DAG runtime organized around a frozen\n"
         'theorem-proving model and the Lean 4 kernel as the only critic."""\n'
         "\n"

@@ -2,7 +2,7 @@
 
 **Status:** drafted, not implemented — blocked on the v18 retry arm finishing
 **Scope:** two mechanisms, one experiment, full miniF2F test split (244)
-**Spec anchors:** Adaptive_Cognitive_Harness.md §14/§15 (memory→skill→
+**Spec anchors:** HARNESS_SPEC.md §14/§15 (memory→skill→
 compilation), §22 (coarse-graining), §9.1/§29/§30 (local interaction,
 information value, message content), §41 (no organizational decoration),
 §48 (baseline purity)

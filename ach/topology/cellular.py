@@ -14,7 +14,7 @@ The Harness loop maps onto this directly:
     neighborhood          AgentGraph.neighbors(agent.id)
     similarity links      TopologyManager similarity edges (Section 9.2)
     transition rule       the local update an agent performs per step
-    transition policy     the cognitive instruction set (Section 31)
+    transition policy     the instruction set (Section 31)
     lifecycle             AgentStatus / LifecyclePolicy (Section 27)
     adaptive topology     TopologyManager.rewire changing neighborhoods
 

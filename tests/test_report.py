@@ -134,7 +134,7 @@ def test_render_markdown_contains_key_sections():
     analysis = paired_analysis(rows)
     md = render_markdown(meta, summary, analysis, rows)
 
-    assert "# ACH benchmark report: gsm8k on fake-model" in md
+    assert "# Harness benchmark report: gsm8k on fake-model" in md
     assert "## Summary" in md
     assert "## Paired analysis (per task vs one-shot)" in md
     assert "## Per-task detail" in md

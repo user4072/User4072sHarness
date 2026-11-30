@@ -28,9 +28,9 @@ Audit-time source SHA-256:
 - `ach/proving/allocator.py`: `cecf0c00511c0815626fdc050238a106806133b1a6851c2bdb83ee55ac570696`
 - `ach/proving/decomposer.py`: `953d81415c4528fdbcef56df85ee4ee414ff6956961165ed0f8226700349b446`
 - `ach/proving/dag.py`: `ea2c43f550bb2f84dd109d3527fa96739728083dc33b7685ba3fdb9ff07a0090`
-- `ach/proving/states.py`: `e098162d6681cadd58dad4768e2265dc8c4738fdf9aa270e5a12b8d2627f83ac`
+- `ach/proving/states.py`: `8019dcb302ccabc6138d1159cea01eb519cec4c7a9961e856b676d592555af43`
 - `experiments/skill_reuse_full.py`: `33bbfad4812fe87655d8f0abd67f3d46b2b61ce61e5d7168bd5061cafc344352`
-- `experiments/vision_gaps.py`: `10d939865d5622f03df388b49fe6401ebb4b26cfd639b98176554cf7cce63b5e`
+- `experiments/vision_gaps.py`: `8bf08bf0c4466dd01dd020cfd90fc58580797eb77c70c24537ad5beb67ec88e0`
 
 ## Observed terminal outcomes
 

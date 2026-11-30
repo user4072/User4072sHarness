@@ -4,7 +4,7 @@ A model-agnostic runtime that dynamically organizes computation,
 memory, communication, and resources around a task.
 
 This repository implements the research specification in
-[`Adaptive_Cognitive_Harness.md`](Adaptive_Cognitive_Harness.md). The LLM is
+[`HARNESS_SPEC.md`](HARNESS_SPEC.md). The LLM is
 treated as one interchangeable inference engine among many; the Harness is the
 architecture.
 
@@ -92,12 +92,12 @@ Adaptive mechanisms (spec §59):
   steps). Deaths are logged with reasons in the outcome (`death_log`);
   termination is a feature — stalled agents stop consuming budget.
 - **Minimum necessary cognition** (Section 20) — every outcome reports the
-  cognitive structure it actually drew (`cognition`: skill < solver <
+  structure it actually drew (`cognition`: skill < solver <
   verification < ensemble < decomposition). The principle is testable:
   across a stream, easy tasks must not draw more structure than hard ones
   (`ach/core/cognition.py`, reported by `experiments.research_hypotheses`).
-- **Cognitive instruction set** (Section 31) — the Harness exposes a fixed
-  set of executable cognitive operations (SPAWN, MERGE, QUERY, RETRIEVE,
+- **Instruction set** (Section 31) — the Harness exposes a fixed
+  set of executable operations (SPAWN, MERGE, QUERY, RETRIEVE,
   STORE, SUMMARIZE, COMPRESS, REFLECT, BROADCAST, MESSAGE, SLEEP, WAKE,
   CALL_MODEL, CREATE_SKILL, EXECUTE_SKILL, TERMINATE) as a small virtual
   machine the agents and the runtime share (`ach/core/instruction_set.py`);

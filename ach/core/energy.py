@@ -8,7 +8,7 @@ where C = computational cost (budget spent), U = unresolved uncertainty at
 the end of the run, R = communication cost (messages broadcast), and
 S = structural complexity (agents materialized). "Energy" is not physical;
 it is the resource-constrained optimization objective that balances solving
-the task against the cost of the cognitive structure used.
+the task against the cost of the structure used.
 
 Every runtime outcome exposes the four components (``budget_spent``,
 ``uncertainty``, ``broadcasts``, ``num_agents``), so energy can be

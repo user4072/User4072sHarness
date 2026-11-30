@@ -3,7 +3,7 @@
 The FormalMATH benchmark asks a model to complete Lean4 theorems; a candidate
 is correct iff the kernel accepts it. v15 showed the flat part of the story
 (verification-gated sampling matches best-of-K at fewer samples). This
-experiment adds the structure the Harness exists for (Adaptive_Cognitive_Harness.md
+experiment adds the structure the Harness exists for (HARNESS_SPEC.md
 Sections 7, 21, 32, 33): when flat sampling fails, the engine proposes
 auxiliary lemmas, each becomes a DAG node that must be kernel-proved on its
 own, and the root is composed against its proved children.

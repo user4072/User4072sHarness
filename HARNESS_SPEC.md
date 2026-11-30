@@ -1,5 +1,5 @@
-# Adaptive Cognitive Harness
-## A Self-Organizing Cognitive Runtime for Language Models
+# The Harness
+## A Self-Organizing Runtime for Language Models
 
 **Version:** 0.1 — Conceptual Research Specification  
 **Date:** 2026-08-19
@@ -8,11 +8,11 @@
 
 ## Abstract
 
-This document proposes an **Adaptive Cognitive Harness (ACH)**: a model-agnostic cognitive runtime that sits on top of a language model and dynamically organizes computation around a task.
+This document proposes an **Harness**: a model-agnostic runtime that sits on top of a language model and dynamically organizes computation around a task.
 
 The central idea is deliberately different from building a larger language model.
 
-A language model is treated as an **inference engine** rather than the complete cognitive system. The Harness decides when, how, and why to use that engine; how much computation to allocate; what memories to retrieve; whether to decompose a problem; whether to create or merge virtual agents; which agents should communicate; when to reflect; and when a repeatedly used reasoning pattern should be compressed into a cheaper skill.
+A language model is treated as an **inference engine** rather than the complete system. The Harness decides when, how, and why to use that engine; how much computation to allocate; what memories to retrieve; whether to decompose a problem; whether to create or merge virtual agents; which agents should communicate; when to reflect; and when a repeatedly used reasoning pattern should be compressed into a cheaper skill.
 
 The architecture is inspired by:
 
@@ -33,7 +33,7 @@ The strongest formulation of the idea is:
 
 > **The architecture is not fully designed in advance; it emerges during computation under constraints.**
 
-The proposed system therefore does not merely execute a fixed agent graph. It can construct, modify, compress, merge, split, and retire its own cognitive structure while solving problems.
+The proposed system therefore does not merely execute a fixed agent graph. It can construct, modify, compress, merge, split, and retire its own structure while solving problems.
 
 ---
 
@@ -78,8 +78,8 @@ Instead of treating an agent graph as a fixed application-level structure, the H
                            |
                            v
                 +---------------------+
-                | Adaptive Cognitive  |
-                |       Harness       |
+                |    The Harness      |
+                |                     |
                 +---------------------+
                    /    |     |     \
                   /     |     |      \
@@ -93,7 +93,7 @@ Instead of treating an agent graph as a fixed application-level structure, the H
                          RESULT
 ```
 
-The language model remains important, but it is no longer assumed to be the entire cognitive architecture.
+The language model remains important, but it is no longer assumed to be the entire architecture.
 
 ---
 
@@ -167,14 +167,14 @@ The Harness should not fundamentally depend on any particular model.
 Thus:
 
 ```text
-              Cognitive Harness
+              Harness
                      |
           +----------+----------+
           |          |          |
          LLM        SLM       Tools
 ```
 
-This model-agnostic property is important. If the underlying model changes, the cognitive runtime should remain largely unchanged.
+This model-agnostic property is important. If the underlying model changes, the runtime should remain largely unchanged.
 
 ---
 
@@ -614,7 +614,7 @@ Skill Library
 
 The important conceptual shift is:
 
-> **The Harness does not necessarily compile the whole LLM. It gradually compiles recurring cognitive operations into cheaper computational forms.**
+> **The Harness does not necessarily compile the whole LLM. It gradually compiles recurring operations into cheaper computational forms.**
 
 This is closer to JIT compilation or proceduralization than to simply compressing a neural network.
 
@@ -773,7 +773,7 @@ Reflection
 Synthesis
 ```
 
-The architecture therefore scales its cognitive structure according to task difficulty.
+The architecture therefore scales its structure according to task difficulty.
 
 ---
 
@@ -825,7 +825,7 @@ The computational analogue is:
 ```text
 Local agents
     ↓
-Local cognitive clusters
+Local clusters
     ↓
 Inter-cluster communication
     ↓
@@ -1056,9 +1056,9 @@ Natural language can still be used inside the inference engine, but the runtime 
 
 ---
 
-# 31. Cognitive Instruction Set
+# 31. Instruction Set
 
-The Harness can expose a small set of cognitive operations:
+The Harness can expose a small set of operations:
 
 ```text
 SPAWN
@@ -1080,29 +1080,29 @@ EXECUTE_SKILL
 TERMINATE
 ```
 
-This becomes a kind of **Cognitive Instruction Set**.
+This becomes a kind of **Instruction Set**.
 
 It is analogous to an instruction set for a virtual machine.
 
 ---
 
-# 32. Cognitive Intermediate Representation
+# 32. Intermediate Representation
 
 The earlier compiler idea fits here as an internal representation.
 
-The Harness may translate a task into a structured cognitive plan:
+The Harness may translate a task into a structured plan:
 
 ```text
 Task
  ↓
-Cognitive IR
+IR
  ↓
 Optimization
  ↓
 Execution
 ```
 
-The Cognitive IR may contain:
+The IR may contain:
 
 ```text
 Goals
@@ -1117,7 +1117,7 @@ Stopping conditions
 
 Important:
 
-> The Cognitive IR is a component of the Harness, not the definition of the entire Harness.
+> The IR is a component of the Harness, not the definition of the entire Harness.
 
 The Harness remains responsible for adapting the plan during execution.
 
@@ -1230,7 +1230,7 @@ This creates selection pressure over computational structures.
 
 The most ambitious formulation is:
 
-> **The system does not have a single fixed cognitive architecture. It constructs an architecture appropriate to each task.**
+> **The system does not have a single fixed architecture. It constructs an architecture appropriate to each task.**
 
 For one task:
 
@@ -1349,7 +1349,7 @@ The strongest system may combine both:
 ```text
 Better model
 +
-Better cognitive organization
+Better organization
 ```
 
 ---
@@ -1490,7 +1490,7 @@ This order keeps every new component experimentally attributable.
 A minimal implementation can use:
 
 ```text
-cognitive_harness/
+harness/
 |
 +-- core/
 |   +-- runtime.py
@@ -1793,7 +1793,7 @@ The mature system could look like:
                               |
                               v
                 +---------------------------+
-                |    COGNITIVE HARNESS     |
+                |    HARNESS                |
                 |                           |
                 |  Meta-Cognition           |
                 |       |                   |
@@ -1886,7 +1886,7 @@ The architecture therefore becomes an emergent object.
 
 The entire project can be summarized in one sentence:
 
-> **The Harness should dynamically construct the least expensive cognitive organization capable of solving the current problem reliably.**
+> **The Harness should dynamically construct the least expensive organization capable of solving the current problem reliably.**
 
 That means the system is optimizing not only the answer, but the **process that produces the answer**.
 
@@ -1912,7 +1912,7 @@ L(\text{task})
 
 where:
 
-- \(\mathcal{G}\) = dynamically constructed cognitive graph,
+- \(\mathcal{G}\) = dynamically constructed graph,
 - \(\mathcal{M}\) = memory organization,
 - \(\mathcal{C}\) = computation policy,
 - \(L\) = task loss/error,
@@ -1942,7 +1942,7 @@ That is the conceptual heart of the project.
 
 The ultimate vision is not a larger language model.
 
-It is a **cognitive harness that can sit on top of different inference engines and dynamically organize itself around a problem.**
+It is a **harness that can sit on top of different inference engines and dynamically organize itself around a problem.**
 
 A future system might begin with:
 
@@ -2000,14 +2000,14 @@ The second is the domain of the Harness.
 
 A suitable working name is:
 
-## Adaptive Cognitive Harness (ACH)
+## Harness
 
 Possible alternative descriptions:
 
-- Self-Organizing Cognitive Runtime
-- Adaptive Cognitive Runtime
-- Model-Agnostic Cognitive Harness
-- Dynamic Cognitive Orchestration Layer
+- Self-Organizing Runtime
+- Adaptive Runtime
+- Model-Agnostic Harness
+- Dynamic Orchestration Layer
 
 The word **Harness** is particularly appropriate because the system does not replace the underlying model.
 
@@ -2076,7 +2076,7 @@ Nor is it simply:
 
 It is:
 
-> **Build a computational harness that can dynamically decide what cognitive structure it needs, instantiate that structure using virtual agents, allocate limited resources to it, use language models and other inference engines as computational substrates, learn from the resulting experience, and gradually compress repeated computation into cheaper reusable structures.**
+> **Build a computational harness that can dynamically decide what structure it needs, instantiate that structure using virtual agents, allocate limited resources to it, use language models and other inference engines as computational substrates, learn from the resulting experience, and gradually compress repeated computation into cheaper reusable structures.**
 
 In this formulation, the LLM is not the architecture.
 

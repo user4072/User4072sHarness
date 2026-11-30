@@ -15,7 +15,7 @@ Baselines:
 
 The expectation: A and B answer confidently but wrongly (they can only see
 the first operation); C pays three inferences and gets it right. This is
-Section 20 in practice: cognitive structure scales with task difficulty.
+Section 20 in practice: structure scales with task difficulty.
 
 Run offline:
 
@@ -121,7 +121,7 @@ def build_decomposer(kind: str, engine: InferenceEngine):
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="ACH Phase 5 decomposition experiment")
+    parser = argparse.ArgumentParser(description="Harness Phase 5 decomposition experiment")
     parser.add_argument("--engine", choices=["mock", "ollama"], default="mock")
     parser.add_argument("--model", default="llama3.2:3b")
     parser.add_argument("--base-url", default="http://localhost:11434")

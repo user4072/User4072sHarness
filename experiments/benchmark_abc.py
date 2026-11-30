@@ -220,7 +220,7 @@ def build_engine(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="ACH v0 benchmark")
+    parser = argparse.ArgumentParser(description="Harness v0 benchmark")
     parser.add_argument("--engine", choices=["mock", "ollama", "openai"], default="mock")
     parser.add_argument("--model", default="llama3.2:3b")
     parser.add_argument(

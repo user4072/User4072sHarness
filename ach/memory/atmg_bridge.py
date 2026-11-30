@@ -1,6 +1,6 @@
 """Bridge an external memory provider into the ach memory contract.
 
-The Adaptive Cognitive Harness (this package) owns the *will*:
+The Harness (this package) owns the *will*:
 adaptation, orchestration, scheduling.  An external memory system —
 e.g. the ATMG temporal memory graph (Associative Temporal Memory
 Graph, `E:\\projects\\ATMG`) — owns the *substrate*: how experience

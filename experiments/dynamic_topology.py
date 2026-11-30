@@ -99,7 +99,7 @@ def build_engine(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="ACH Phase 3 dynamic-topology experiment")
+    parser = argparse.ArgumentParser(description="Harness Phase 3 dynamic-topology experiment")
     parser.add_argument("--engine", choices=["mock", "ollama"], default="mock")
     parser.add_argument("--model", default="llama3.2:3b")
     parser.add_argument("--base-url", default="http://localhost:11434")

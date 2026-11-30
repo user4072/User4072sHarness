@@ -1,7 +1,7 @@
-"""Cognitive Instruction Set (Section 31).
+"""Instruction Set (Section 31).
 
-The Harness exposes a small, fixed set of cognitive operations — a kind of
-instruction set for a cognitive virtual machine:
+The Harness exposes a small, fixed set of operations — a kind of
+instruction set for a virtual machine:
 
     SPAWN MERGE QUERY RETRIEVE STORE SUMMARIZE COMPRESS REFLECT
     BROADCAST MESSAGE SLEEP WAKE CALL_MODEL CALL_TOOL

@@ -93,7 +93,7 @@ def run_allocation(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="ACH Phase 4 allocation experiment")
+    parser = argparse.ArgumentParser(description="Harness Phase 4 allocation experiment")
     parser.add_argument("--budget", type=float, default=2.0,
                         help="total budget per task (deliberately scarce)")
     parser.add_argument("--helpers", type=int, default=4,

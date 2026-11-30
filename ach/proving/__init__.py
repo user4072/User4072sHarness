@@ -3,7 +3,7 @@
 A formal problem is decomposed into auxiliary lemmas; each lemma is a node
 that must be independently accepted by the Lean kernel; proved children are
 composed under their parent and the parent is verified against them. This
-realizes the spec's decomposition/composition machinery (Adaptive_Cognitive_Harness.md
+realizes the spec's decomposition/composition machinery (HARNESS_SPEC.md
 Sections 7, 21, 32, 33) in the one domain where every structural decision has
 a ground-truth verifier: the kernel.
 """

@@ -330,7 +330,7 @@ class Runtime:
         if self.decomposer is not None:
             self._decomposition = self.decomposer.decompose(task.goal)
             # Model-driven decomposers pay for their planning call
-            # (Section 20: cognitive structure costs resources).
+            # (Section 20: structure costs resources).
             decompose_cost = getattr(self.decomposer, "last_cost", 0.0) or 0.0
             if decompose_cost > 0:
                 self.budget_pool.spend(decompose_cost)
@@ -853,7 +853,7 @@ class Runtime:
         }
         # Section 19: unified energy objective over the run's resource terms.
         outcome["energy"] = energy_from_outcome(outcome)
-        # Section 20: the cognitive structure this run actually used, so the
+        # Section 20: the structure this run actually used, so the
         # minimum-necessary-cognition principle is measurable per task.
         outcome["cognition"] = cognition_from_outcome(outcome)
         return outcome

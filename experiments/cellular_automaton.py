@@ -77,7 +77,7 @@ def run(steps: int, seed: int, shortcut_probability: float) -> tuple[dict[str, l
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="ACH Section 39 graph-CA experiment")
+    parser = argparse.ArgumentParser(description="Harness Section 39 graph-CA experiment")
     _ = parser.add_argument("--steps", type=int, default=6)
     _ = parser.add_argument("--seed", type=int, default=3)
     _ = parser.add_argument("--shortcut-probability", type=float, default=0.15)

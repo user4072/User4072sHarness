@@ -1,4 +1,4 @@
-"""Bounded, untrusted organizational memory, independent of ACH core.
+"""Bounded, untrusted organizational memory, independent of the harness core.
 
 Keys preserve text byte-for-byte (including names, whitespace and comments).
 Proof macros and tactic candidates are suggestions, NEVER soundness assertions:

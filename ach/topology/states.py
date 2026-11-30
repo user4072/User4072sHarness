@@ -50,7 +50,7 @@ from typing import Any
 
 
 class TopologyState(str, Enum):
-    """Named cognitive topologies the Harness can occupy during a run."""
+    """Named topologies the Harness can occupy during a run."""
 
     SOLO = "solo"
     PROBE = "probe"

@@ -147,7 +147,7 @@ The checkpoint is a dictionary with `version`, `config`, `rows`, `allocators`,
 and `summary`, never a legacy list. The manifest freezes all CLI arguments except
 `resume` and `check_only` (paths are resolved), the ordered IDs and SHA-256 of the
 selected task content, source-file hashes, policies and controlled mechanisms.
-Hashes conservatively cover all ACH Python sources, the driver, dataset loader,
+Hashes conservatively cover all the harness Python sources, the driver, dataset loader,
 and `pyproject.toml`. Adding/changing the separately implemented pilot source
 therefore invalidates an existing execution manifest. This is deliberately
 stricter than hashing only directly imported files. It does not fingerprint the

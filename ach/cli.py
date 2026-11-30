@@ -50,7 +50,7 @@ LEGACY_MODULES = {
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="ach",
-        description="Adaptive Cognitive Harness — a model-agnostic cognitive runtime.",
+        description="A model-agnostic runtime for automated reasoning and agent benchmarks.",
     )
     parser.add_argument("--version", action="version", version=f"ach {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)

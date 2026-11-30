@@ -1,7 +1,7 @@
 """experiment: the three vision-gap mechanisms on miniF2F.
 
 On top of the v19 machinery (skill reuse + error feedback) this run wires the
-three bridges from ``Adaptive_Cognitive_Harness.md`` that v19 left out:
+three bridges from ``HARNESS_SPEC.md`` that v19 left out:
 
     #1 Section 9.2 similarity channels
                               proved nodes and library entries may be

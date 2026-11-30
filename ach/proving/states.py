@@ -27,7 +27,7 @@ from typing import Any
 
 
 class ProofState(str, Enum):
-    """Named cognitive topologies of one proving run."""
+    """Named topologies of one proving run."""
 
     SOLO = "solo"
     SKILL = "skill"

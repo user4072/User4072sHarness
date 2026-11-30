@@ -52,3 +52,6 @@ RESUME.md
 # LaTeX build artifacts
 paper/*.aux
 paper/*.out
+
+# Tooling artifacts
+.zcode/

@@ -46,7 +46,7 @@ def build_engine(kind: str, model: str, base_url: str) -> InferenceEngine:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="ACH Phase 7 skill-consolidation experiment")
+    parser = argparse.ArgumentParser(description="Harness Phase 7 skill-consolidation experiment")
     parser.add_argument("--engine", choices=["mock", "ollama"], default="mock")
     parser.add_argument("--model", default="llama3.2:3b")
     parser.add_argument("--base-url", default="http://localhost:11434")

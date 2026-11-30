@@ -205,7 +205,7 @@ def main() -> None:
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(
-        description="ACH vs real benchmarks through an external model API"
+        description="the harness vs real benchmarks through an external model API"
     )
     parser.add_argument("--model", required=True, help="model name on the endpoint")
     parser.add_argument(

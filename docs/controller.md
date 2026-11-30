@@ -8,7 +8,7 @@ Implementation and benchmark artifacts of the earlier runs are not migrated.
 ## Scope and claims
 
 This is an executable theorem-proving-specific interpretation of parts of
-`Adaptive_Cognitive_Harness.md`, not a complete realization of its open-ended
+`HARNESS_SPEC.md`, not a complete realization of its open-ended
 research vision. It does not train a GNN, produce optimal graph organizations,
 implement a Lean tactic-state search, or establish a new scientific contribution.
 A declaration is a node; a kernel-accepted declaration is a solved state. Nodes

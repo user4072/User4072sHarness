@@ -9,7 +9,7 @@ embodies the principle — it escalates only when uncertainty is high, probes
 cheaply, answers repeated tasks from cached skills, and reaps stalled agents
 — but this module makes it *explicit* and measurable.
 
-Every outcome is reduced to the cognitive structure it actually used and an
+Every outcome is reduced to the structure it actually used and an
 ordinal ``structure_level`` (how much organization the task drew). The
 principle then becomes a testable statement: across a stream, easy tasks
 should not draw more structure than hard ones. If they do, the Harness is
@@ -28,7 +28,7 @@ from __future__ import annotations
 
 from typing import Any
 
-#: Ordinal tiers of cognitive structure, cheapest first.
+#: Ordinal tiers of structure, cheapest first.
 TIERS: tuple[str, ...] = (
     "skill",
     "solver",
@@ -39,7 +39,7 @@ TIERS: tuple[str, ...] = (
 
 
 def cognitive_structure(outcome: dict[str, Any]) -> dict[str, bool]:
-    """Which mechanisms a run actually used (its cognitive structure)."""
+    """Which mechanisms a run actually used (its structure)."""
     return {
         "skill": bool(outcome.get("skill_used")),
         "decomposed": bool(outcome.get("decomposed")),

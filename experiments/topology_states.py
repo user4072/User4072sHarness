@@ -162,7 +162,7 @@ def summarize(rows: list[RunResult]) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="ACH v14 topology states")
+    parser = argparse.ArgumentParser(description="Harness v14 topology states")
     parser.add_argument("--budget", type=float, default=50.0)
     parser.add_argument("--threshold", type=float, default=0.5)
     parser.add_argument("--hard", type=float, default=0.85)

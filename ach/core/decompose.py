@@ -122,7 +122,7 @@ class ModelDecomposer:
     ``fallback`` (e.g. :class:`ArithmeticDecomposer`) is tried first; when
     it fires, no model call is spent. The planning call's cost is exposed
     as ``last_cost`` so the runtime can charge it against the budget pool
-    (Section 20: cognitive structure costs resources).
+    (Section 20: structure costs resources).
     """
 
     def __init__(

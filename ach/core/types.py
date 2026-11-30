@@ -1,4 +1,4 @@
-"""Core data models for the Adaptive Cognitive Harness.
+"""Core data models for the Harness.
 
 This module defines the shared state objects exchanged between agents, memory,
 scheduler, and inference engine. These remain backend-agnostic: nothing here
@@ -13,7 +13,7 @@ from typing import Any
 
 
 class AgentStatus(str, Enum):
-    """Lifecycle states from Section 6 of the ACH specification."""
+    """Lifecycle states from Section 6 of the harness specification."""
 
     ACTIVE = "ACTIVE"
     WAITING = "WAITING"
@@ -54,7 +54,7 @@ class StepStats:
 
 @dataclass(slots=True)
 class Message:
-    """Structured message from the ACH communication protocol (Section 30)."""
+    """Structured message from the harness communication protocol (Section 30)."""
 
     sender: str
     receiver: str | None = None

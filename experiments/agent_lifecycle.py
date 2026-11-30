@@ -75,7 +75,7 @@ def run_task(goal: str, expected: str, *, lifecycle: LifecyclePolicy | None, hel
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="ACH Section 27 agent-death experiment")
+    parser = argparse.ArgumentParser(description="Harness Section 27 agent-death experiment")
     _ = parser.add_argument("--tasks", type=int, default=len(TASKS))
     _ = parser.add_argument("--helpers", type=int, default=3)
     _ = parser.add_argument("--max-stall", type=int, default=2)

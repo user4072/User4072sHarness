@@ -1,6 +1,6 @@
 """Lean declaration text handling for the proof-DAG subsystem.
 
-The Cognitive IR of Section 32 needs a concrete syntax layer: nodes in the
+The IR of Section 32 needs a concrete syntax layer: nodes in the
 proof DAG are Lean declarations, and everything the kernel sees (proposed
 lemmas, composed proof blocks) is built here, in one place, so the rest of
 the subsystem never manipulates declaration text ad hoc.

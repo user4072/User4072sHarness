@@ -34,7 +34,7 @@ from experiments.benchmark_abc import TASKS, RunResult, run_harness, run_one_sho
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="ACH Phase 10 model-independence experiment")
+    parser = argparse.ArgumentParser(description="Harness Phase 10 model-independence experiment")
     parser.add_argument(
         "--models",
         default="ollama:llama3.2:3b,ollama:gemma3:4b",

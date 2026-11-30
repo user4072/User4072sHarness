@@ -544,7 +544,7 @@ def h8_metacognition(tasks: list[tuple[str, str]]) -> HypothesisResult:
 def section20_report(tasks: list[tuple[str, str]]) -> dict[str, Any]:
     """Run the adaptive policy over the mixed stream, split by difficulty.
 
-    Returns the Section 20 report: did easy tasks draw less cognitive
+    Returns the Section 20 report: did easy tasks draw less
     structure than hard ones?
     """
     difficulty = build_difficulty(tasks, HARD, HARD_EVERY)
@@ -580,7 +580,7 @@ def run_suite(tasks: list[tuple[str, str]]) -> list[HypothesisResult]:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="ACH Section 42 hypothesis suite")
+    parser = argparse.ArgumentParser(description="Harness Section 42 hypothesis suite")
     _ = parser.add_argument("--tasks", type=int, default=len(TASKS))
     args = parser.parse_args()
 
@@ -601,7 +601,7 @@ def main() -> None:
     print(f"  {supported}/{len(results)} hypotheses supported")
 
     # Section 20: the principle behind H2, made explicit. Easy tasks must
-    # not draw more cognitive structure than hard ones.
+    # not draw more structure than hard ones.
     report = section20_report(tasks)
     verdict = "PASS" if report["scaled"] else "FAIL"
     print(

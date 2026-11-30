@@ -1,4 +1,4 @@
-"""Tests for the Section 31 cognitive instruction set."""
+"""Tests for the Section 31 instruction set."""
 
 from __future__ import annotations
 

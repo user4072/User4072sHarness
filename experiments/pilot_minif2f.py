@@ -97,7 +97,7 @@ def digest(value):
 
 
 def source_hashes():
-    # Conservative closure: edits to any ACH Python source require a new run.
+    # Conservative closure: edits to any harness Python source require a new run.
     paths = [*ROOT.joinpath("ach").rglob("*.py"), Path(__file__).resolve(),
              ROOT / "experiments/benchmarks/minif2f.py", ROOT / "experiments/pilot_resume.py",
                           ROOT / "pyproject.toml"]
