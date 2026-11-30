@@ -395,7 +395,9 @@ def test_live_runner_wiring_without_models_or_lean(tmp_path, monkeypatch):
     assert kwargs["sample_cost"] == kwargs["plan_cost"] == 1
     assert kwargs["proposer"] == "proposer"
     assert seen["planner"]["extra_payload"] == {"template": "{{ .Prompt }}", "keep_alive": "60m"}
-    assert seen["planner"]["stop"] == ["sorry"]
+    # the planner parser drops sorry bodies; a stop list truncated
+    # degenerate draws to nothing (composition_fixes.md F1)
+    assert seen["planner"]["stop"] is None
     assert seen["planner"]["temperature"] == 1.0 and seen["planner"]["top_p"] == 0.95
     assert seen["proposer"] == ("raw-engine", {"max_width": 4, "tries": 1})
     assert seen["solve"][0]["replay_direct"] == [False] * 4
