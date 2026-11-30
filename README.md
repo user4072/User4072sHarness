@@ -150,6 +150,35 @@ pip install pytest
 python -m pytest
 ```
 
+## CLI
+
+`pip install -e .` installs the `ach` console script (`python -m ach` is
+equivalent). Benchmark-backed commands need a repo checkout — the
+experiments package is not part of the installed wheel.
+
+```sh
+ach --version                     # ach 0.1.0
+
+ach doctor                        # REPL, lake, Ollama + models, caches, checkpoints
+
+ach verify theorem.lean --strict  # kernel-check a Lean file (no model; --strict
+                                  # forbids unbound names via autoImplicit false)
+
+ach prove --benchmark minif2f --limit 5 \
+    --engine ollama:Goedel-Prover-V2-8B.Q8_0 \
+    --budget 24 --max-depth 2     # checkpoint: results/cli_minif2f.json (resumable)
+
+ach results results/cli_minif2f.json
+
+ach run demo --engine mock        # legacy experiment modules (demo | hypotheses |
+                                  # dag | reallocation | experiments.<name>)
+```
+
+`ach prove` records the composition-repair mechanisms it ran
+(`--strict-children`, `--auto-lift`, `--relevance-gate`, `--compose-note`,
+all default on) in the checkpoint config; see
+[docs/composition_fixes.md](docs/composition_fixes.md).
+
 ## Experiments
 
 Each phase has a demonstration experiment under `experiments/`:
